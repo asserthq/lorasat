@@ -542,6 +542,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_more"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
+dependencies = [
+ "derive_more-impl",
+]
+
+[[package]]
+name = "derive_more-impl"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "rustc_version 0.4.1",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "device-driver"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1082,6 +1103,40 @@ dependencies = [
 
 [[package]]
 name = "examples-stm32f401"
+version = "0.1.0"
+dependencies = [
+ "bmi088-driver",
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.1.1",
+ "defmt-rtt",
+ "defmt-test",
+ "embassy-embedded-hal",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-hal-bus",
+ "embedded-io-async 0.7.0",
+ "heapless 0.9.3",
+ "lora-phy",
+ "mmc5983_rs",
+ "nalgebra",
+ "panic-probe",
+ "postcard",
+ "sat-core",
+ "sat-csp",
+ "sat-drivers",
+ "sequential-storage",
+ "serde",
+ "veml6030",
+]
+
+[[package]]
+name = "examples-stm32f407"
 version = "0.1.0"
 dependencies = [
  "bmi088-driver",
@@ -1943,6 +1998,7 @@ dependencies = [
  "sequential-storage",
  "serde",
  "veml6030",
+ "w25",
 ]
 
 [[package]]
@@ -2443,6 +2499,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de437e2a6208b014ab52972a27e59b33fa2920d3e00fe05026167a1c509d19cc"
 dependencies = [
  "vcell",
+]
+
+[[package]]
+name = "w25"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47d760a70ac498e992d1b86347af258a5a9fc1eac1e029a1ace78c497b39472b"
+dependencies = [
+ "defmt 1.1.1",
+ "derive_more",
+ "embassy-futures",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-storage",
+ "embedded-storage-async",
 ]
 
 [[package]]
