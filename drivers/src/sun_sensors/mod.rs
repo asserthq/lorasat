@@ -1,5 +1,5 @@
 mod error;
-mod solar;
+mod veml6030;
 
-pub use error::SunSensorError;
-pub use solar::SunSensorImpl;
+pub use error::Veml6030Error;
+pub use veml6030::SunSensorsVeml6030;

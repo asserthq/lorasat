@@ -6,9 +6,9 @@ use embedded_hal::{
 use nalgebra::{SimdComplexField, Vector3};
 use sat_core::adcs::Coils;
 
-use crate::coils::{UnusedPwm, error::CoilsError};
+use crate::coils::{UnusedPwm, error::Drv8833Error};
 
-pub struct CoilsImpl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
+pub struct CoilsDrv8833<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
 where
     XIn1: SetDutyCycle,
     XIn2: SetDutyCycle,
@@ -25,7 +25,7 @@ where
 }
 
 impl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
-    CoilsImpl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
+    CoilsDrv8833<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
 where
     XIn1: SetDutyCycle,
     XIn2: SetDutyCycle,
@@ -92,7 +92,7 @@ where
 }
 
 impl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2> Coils
-    for CoilsImpl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
+    for CoilsDrv8833<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
 where
     XIn1: SetDutyCycle,
     XIn2: SetDutyCycle,
@@ -104,18 +104,18 @@ where
     Fault1: InputPin,
     Fault2: InputPin,
 {
-    type Error = CoilsError;
+    type Error = Drv8833Error;
 
     async fn apply_pwm(&mut self, levels: Vector3<f32>) -> Result<(), Self::Error> {
         if !levels.iter().all(|x| x.is_finite() && x.abs() <= 1.0) {
-            Err(CoilsError::LevelOutOfRange)
+            Err(Drv8833Error::LevelOutOfRange)
         } else {
             self.set_x(levels.x)
-                .map_err(|_| CoilsError::SetPwmOnCoil(0))?;
+                .map_err(|_| Drv8833Error::SetPwm(0))?;
             self.set_y(levels.y)
-                .map_err(|_| CoilsError::SetPwmOnCoil(1))?;
+                .map_err(|_| Drv8833Error::SetPwm(1))?;
             self.set_z(levels.z)
-                .map_err(|_| CoilsError::SetPwmOnCoil(2))?;
+                .map_err(|_| Drv8833Error::SetPwm(2))?;
 
             Ok(())
         }

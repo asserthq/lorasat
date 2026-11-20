@@ -6,7 +6,7 @@ use mmc5983_rs::mode::OneShot;
 use nalgebra::Vector3;
 use sat_core::adcs::Mag;
 
-use super::error::MagError;
+use super::error::Mmc5983Error;
 
 pub struct MagMmc5983<I2C> {
     sensor: Mmc5983<I2cInterface<I2C>, OneShot>,
@@ -16,23 +16,23 @@ impl<I2C> MagMmc5983<I2C>
 where
     I2C: I2c,
 {
-    pub async fn new<D: DelayNs>(i2c: I2C, delay: &mut D) -> Result<Self, MagError> {
+    pub async fn new<D: DelayNs>(i2c: I2C, delay: &mut D) -> Result<Self, Mmc5983Error> {
         let mut sensor = Mmc5983::new_with_i2c(i2c);
 
         sensor
             .init_with_delay(delay)
             .await
-            .map_err(|_| MagError::MagInitError)?;
+            .map_err(|_| Mmc5983Error::Init)?;
 
         Ok(Self { sensor })
     }
 
-    pub async fn read(&mut self) -> Result<Vector3<f32>, MagError> {
+    pub async fn read(&mut self) -> Result<Vector3<f32>, Mmc5983Error> {
         let field = self
             .sensor
             .magnetic_field()
             .await
-            .map_err(|_| MagError::MagReadError)?;
+            .map_err(|_| Mmc5983Error::Read)?;
 
         let (x, y, z) = field.gauss();
 
@@ -44,7 +44,7 @@ impl<I2C> Mag for MagMmc5983<I2C>
 where
     I2C: I2c,
 {
-    type Error = MagError;
+    type Error = Mmc5983Error;
 
     async fn read(&mut self) -> Result<Vector3<f32>, Self::Error> {
         MagMmc5983::read(self).await

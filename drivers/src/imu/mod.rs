@@ -1,5 +1,5 @@
+mod bmi088;
 mod error;
-mod imu;
 
-pub use error::ImuError;
-pub use imu::ImuBmi088;
+pub use bmi088::ImuBmi088;
+pub use error::Bmi088Error;

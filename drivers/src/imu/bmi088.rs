@@ -6,7 +6,7 @@ use core::f32::consts::PI;
 use embedded_hal_async::{delay::DelayNs, i2c::I2c};
 use sat_core::adcs::{Imu, ImuSample};
 
-use super::ImuError;
+use super::Bmi088Error;
 
 const ACC_ADDRESS: u8 = 0x18;
 const GYRO_ADDRESS: u8 = 0x68;
@@ -28,32 +28,32 @@ where
         acc_i2c: AccI2c,
         gyro_i2c: GyroI2c,
         delay: &mut impl DelayNs,
-    ) -> Result<Self, ImuError> {
+    ) -> Result<Self, Bmi088Error> {
         let mut accel = Bmi088Accelerometer::initialize_i2c(acc_i2c, ACC_ADDRESS, delay)
             .await
-            .map_err(|_| ImuError::AccelerometerInit)?;
+            .map_err(|_| Bmi088Error::AccelInit)?;
 
         let mut gyro = Bmi088Gyroscope::initialize_i2c(gyro_i2c, GYRO_ADDRESS, delay)
             .await
-            .map_err(|_| ImuError::GyroscopeInit)?;
+            .map_err(|_| Bmi088Error::GyroInit)?;
 
         accel
             .set_acc_bwp(AccBandwidthVariant::Normal)
             .await
-            .map_err(|_| ImuError::AccelerometerConfig)?;
+            .map_err(|_| Bmi088Error::AccelConfig)?;
 
         accel
             .set_acc_odr(AccDataRateVariant::Odr100)
             .await
-            .map_err(|_| ImuError::AccelerometerConfig)?;
+            .map_err(|_| Bmi088Error::AccelConfig)?;
 
         gyro.set_power_mode(GyroPowerMode::Normal)
             .await
-            .map_err(|_| ImuError::GyroscopeConfig)?;
+            .map_err(|_| Bmi088Error::GyroConfig)?;
 
         gyro.set_bandwidth(GyroBandwidthVariant::Odr100Bw32Hz)
             .await
-            .map_err(|_| ImuError::GyroscopeConfig)?;
+            .map_err(|_| Bmi088Error::GyroConfig)?;
 
         Ok(Self { accel, gyro })
     }
@@ -64,26 +64,26 @@ where
     AccI2c: I2c,
     GyroI2c: I2c,
 {
-    type Error = ImuError;
+    type Error = Bmi088Error;
 
     async fn read_sample(&mut self) -> Result<ImuSample, Self::Error> {
         let [gx, gy, gz] = self
             .gyro
             .read_gyro_scaled()
             .await
-            .map_err(|_| ImuError::GyroscopeRead)?;
+            .map_err(|_| Bmi088Error::GyroRead)?;
 
         let [ax, ay, az] = self
             .accel
             .read_acc_scaled()
             .await
-            .map_err(|_| ImuError::AccelerometerRead)?;
+            .map_err(|_| Bmi088Error::AccelRead)?;
 
         let temperature_c = self
             .accel
             .read_acc_temp()
             .await
-            .map_err(|_| ImuError::TemperatureRead)?;
+            .map_err(|_| Bmi088Error::TempRead)?;
 
         Ok(ImuSample {
             angular_velocity_rad_s: [gx * DEG_TO_RAD, gy * DEG_TO_RAD, gz * DEG_TO_RAD],

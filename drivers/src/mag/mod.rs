@@ -1,5 +1,5 @@
 mod error;
-mod mag;
+mod mmc5983ma;
 
-pub use error::MagError;
-pub use mag::MagMmc5983;
+pub use error::Mmc5983Error;
+pub use mmc5983ma::MagMmc5983;

@@ -1,6 +1,7 @@
+use sat_core::domain::BodyFace;
+
 #[derive(Debug, PartialEq, defmt::Format)]
-pub enum SunSensorError {
-    SunInitError,
-    ReadRawError,
-    ReadLuxError,
+pub enum Veml6030Error {
+    Init(BodyFace),
+    Read(BodyFace),
 }

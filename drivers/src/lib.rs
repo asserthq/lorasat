@@ -5,8 +5,8 @@ extern crate std;
 
 pub mod flash;
 pub mod imu;
-pub mod lora;
-pub mod storage;
+pub mod radio;
+//pub mod storage;
 //pub mod uart;
 pub mod coils;
 pub mod csp;

@@ -1,6 +1,6 @@
 use embassy_stm32::gpio::Output;
 use sat_drivers::{
-    coils::{CoilsImpl, UnusedInput},
+    coils::{CoilsDrv8833, UnusedInput},
     imu::{ImuBmi088, ImuError},
     mag::{MagError, MagMmc5983},
     veml6030::{SunSensorError, SunSensorImpl},
@@ -14,7 +14,7 @@ use crate::{
 pub(crate) type Magnetometer = MagMmc5983<SharedI2cDevice>;
 pub(crate) type Imu = ImuBmi088<SharedI2cDevice, SharedI2cDevice>;
 pub(crate) type SunSensors = SunSensorImpl<SharedBlockingI2cDevice>;
-pub(crate) type BoardCoils = CoilsImpl<
+pub(crate) type BoardCoils = CoilsDrv8833<
     Tim4PwmChannel,
     Tim4PwmChannel,
     Tim3PwmChannel,
@@ -83,7 +83,7 @@ pub(crate) async fn init(
         sleep,
     } = coils;
 
-    let coils = CoilsImpl::new(
+    let coils = CoilsDrv8833::new(
         x_in1,
         x_in2,
         y_in1,

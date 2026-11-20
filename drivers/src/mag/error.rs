@@ -1,5 +1,5 @@
 #[derive(Debug, PartialEq, defmt::Format)]
-pub enum MagError {
-    MagInitError,
-    MagReadError,
+pub enum Mmc5983Error {
+    Init,
+    Read,
 }

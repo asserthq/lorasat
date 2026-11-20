@@ -1,5 +1,5 @@
 #[derive(Debug, PartialEq, defmt::Format)]
-pub enum RadioError {
+pub enum Sx1262Error {
     CreateInterfaceVariant,
     CreateLora,
     CreateModulationParams,
