@@ -14,11 +14,11 @@ use embedded_hal_bus::spi::ExclusiveDevice;
 use crate::config;
 
 bind_interrupts!(pub(crate) struct RadioIrqs {
-    // Platform radio: SPI2.
+    // Service radio: SPI2.
     DMA1_STREAM3 => dma::InterruptHandler<peripherals::DMA1_CH3>;
     DMA1_STREAM4 => dma::InterruptHandler<peripherals::DMA1_CH4>;
 
-    // Service radio: SPI3.
+    // Platform radio: SPI3.
     DMA1_STREAM2 => dma::InterruptHandler<peripherals::DMA1_CH2>;
     DMA1_STREAM5 => dma::InterruptHandler<peripherals::DMA1_CH5>;
 
@@ -44,22 +44,6 @@ pub(crate) struct RadioParts {
 }
 
 pub(crate) struct PlatformRadioHardware {
-    pub spi: Peri<'static, peripherals::SPI2>,
-    pub sck: Peri<'static, peripherals::PB13>,
-    pub mosi: Peri<'static, peripherals::PB15>,
-    pub miso: Peri<'static, peripherals::PB14>,
-
-    pub tx_dma: Peri<'static, peripherals::DMA1_CH4>,
-    pub rx_dma: Peri<'static, peripherals::DMA1_CH3>,
-    pub nss: Peri<'static, peripherals::PB12>,
-    pub reset: Peri<'static, peripherals::PD3>,
-    pub dio1: Peri<'static, peripherals::PD4>,
-    pub dio1_exti: Peri<'static, peripherals::EXTI4>,
-    pub busy: Peri<'static, peripherals::PD5>,
-    pub busy_exti: Peri<'static, peripherals::EXTI5>,
-}
-
-pub(crate) struct ServiceRadioHardware {
     pub spi: Peri<'static, peripherals::SPI3>,
     pub sck: Peri<'static, peripherals::PC10>,
     pub mosi: Peri<'static, peripherals::PC12>,
@@ -73,6 +57,22 @@ pub(crate) struct ServiceRadioHardware {
     pub dio1_exti: Peri<'static, peripherals::EXTI2>,
     pub busy: Peri<'static, peripherals::PD1>,
     pub busy_exti: Peri<'static, peripherals::EXTI1>,
+}
+
+pub(crate) struct ServiceRadioHardware {
+    pub spi: Peri<'static, peripherals::SPI2>,
+    pub sck: Peri<'static, peripherals::PB13>,
+    pub mosi: Peri<'static, peripherals::PB15>,
+    pub miso: Peri<'static, peripherals::PB14>,
+
+    pub tx_dma: Peri<'static, peripherals::DMA1_CH4>,
+    pub rx_dma: Peri<'static, peripherals::DMA1_CH3>,
+    pub nss: Peri<'static, peripherals::PB12>,
+    pub reset: Peri<'static, peripherals::PD3>,
+    pub dio1: Peri<'static, peripherals::PD4>,
+    pub dio1_exti: Peri<'static, peripherals::EXTI4>,
+    pub busy: Peri<'static, peripherals::PD5>,
+    pub busy_exti: Peri<'static, peripherals::EXTI5>,
 }
 
 pub(crate) fn init(platform: PlatformRadioHardware, service: ServiceRadioHardware) -> RadioParts {

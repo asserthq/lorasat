@@ -5,7 +5,7 @@ use embassy_executor::Spawner;
 
 use crate::{
     board::{self, BoardParts},
-    devices::{adcs, radios},
+    devices::{adcs, flash, radios},
     resources::{
         channels::{self, WorkersHandles},
         shared_i2c::SharedI2cBuses,
@@ -26,6 +26,10 @@ pub async fn run(spawner: Spawner) -> ! {
     let radio_devices = radios::init(radios)
         .await
         .expect("SX1262 initialization failed");
+
+    let flash_device = flash::init(flash)
+        .await
+        .expect("W25Q64 initialization failed");
 
     let adcs_devices = adcs::init(&i2c_shared, coils)
         .await
@@ -57,7 +61,7 @@ pub async fn run(spawner: Spawner) -> ! {
     let _reserved = (
         service_radio,
         service_handle,
-        flash,
+        flash_device,
         i2c_shared,
         imu,
         sun_sensors,

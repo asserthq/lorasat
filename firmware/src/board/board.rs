@@ -52,6 +52,20 @@ fn split(p: Peripherals) -> BoardParts {
 
     let radios = radio::init(
         PlatformRadioHardware {
+            spi: p.SPI3,
+            sck: p.PC10,
+            mosi: p.PC12,
+            miso: p.PC11,
+            tx_dma: p.DMA1_CH5,
+            rx_dma: p.DMA1_CH2,
+            nss: p.PA15,
+            reset: p.PD0,
+            dio1: p.PD2,
+            dio1_exti: p.EXTI2,
+            busy: p.PD1,
+            busy_exti: p.EXTI1,
+        },
+        ServiceRadioHardware {
             spi: p.SPI2,
             sck: p.PB13,
             mosi: p.PB15,
@@ -64,21 +78,6 @@ fn split(p: Peripherals) -> BoardParts {
             dio1_exti: p.EXTI4,
             busy: p.PD5,
             busy_exti: p.EXTI5,
-        },
-        ServiceRadioHardware {
-            spi: p.SPI3,
-            sck: p.PC10,
-            mosi: p.PC12,
-            miso: p.PC11,
-
-            tx_dma: p.DMA1_CH5,
-            rx_dma: p.DMA1_CH2,
-            nss: p.PA15,
-            reset: p.PD0,
-            dio1: p.PD2,
-            dio1_exti: p.EXTI2,
-            busy: p.PD1,
-            busy_exti: p.EXTI1,
         },
     );
 
