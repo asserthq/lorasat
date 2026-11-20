@@ -2,7 +2,7 @@ use embedded_hal_async::i2c::I2c;
 use sat_core::adcs::SunSensor;
 use veml6030::{SlaveAddr, Veml6030};
 
-use crate::veml6030::error::SunSensorError;
+use super::error::SunSensorError;
 
 const MAX_LUX: f32 = 100_000.0;
 

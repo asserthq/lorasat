@@ -6,7 +6,7 @@ use mmc5983_rs::mode::OneShot;
 use nalgebra::Vector3;
 use sat_core::adcs::Mag;
 
-use crate::mmc5983ma::error::MagError;
+use super::error::MagError;
 
 pub struct MagMmc5983<I2C> {
     sensor: Mmc5983<I2cInterface<I2C>, OneShot>,

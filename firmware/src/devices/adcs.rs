@@ -1,8 +1,8 @@
 use embassy_stm32::gpio::Output;
 use sat_drivers::{
-    bmi088::{ImuBmi088, ImuError},
     coils::{CoilsImpl, UnusedInput},
-    mmc5983ma::{MagError, MagMmc5983},
+    imu::{ImuBmi088, ImuError},
+    mag::{MagError, MagMmc5983},
     veml6030::{SunSensorError, SunSensorImpl},
 };
 

@@ -2504,8 +2504,7 @@ dependencies = [
 [[package]]
 name = "w25"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d760a70ac498e992d1b86347af258a5a9fc1eac1e029a1ace78c497b39472b"
+source = "git+https://github.com/asserthq/w25.git?rev=1a3bb5a#1a3bb5a276561eacc8b4253af65ba853790a1b10"
 dependencies = [
  "defmt 1.1.1",
  "derive_more",
