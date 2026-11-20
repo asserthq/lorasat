@@ -1,5 +1,5 @@
 #[derive(Debug, PartialEq, defmt::Format)]
-pub enum Sx1262Error {
+pub enum LoraError {
     CreateInterfaceVariant,
     CreateLora,
     CreateModulationParams,

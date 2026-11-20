@@ -1,15 +1,19 @@
 use embassy_time::Delay;
-use sat_drivers::flash::AsyncW25Q64;
+use sat_drivers::flash::{FlashError, FlashW25q};
 
 use crate::board::{FlashParts, FlashSpiDevice};
 
-pub(crate) type Flash = AsyncW25Q64<FlashSpiDevice, Delay>;
+pub(crate) type Flash = FlashW25q;
 
 #[derive(Debug, defmt::Format)]
-pub(crate) struct FlashInitError;
+pub(crate) enum FlashInitError {}
+
+impl From<FlashError> for AdcsInitError {
+    fn from(_: FlashError) -> Self {
+        Self {}
+    }
+}
 
 pub(crate) async fn init(parts: FlashParts) -> Result<Flash, FlashInitError> {
-    AsyncW25Q64::new(parts.spi, Delay)
-        .await
-        .map_err(|_| FlashInitError)
+    Flash::new_autodetect(parts.spi).await?
 }

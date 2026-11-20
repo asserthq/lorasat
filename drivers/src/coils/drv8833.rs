@@ -110,12 +110,9 @@ where
         if !levels.iter().all(|x| x.is_finite() && x.abs() <= 1.0) {
             Err(Drv8833Error::LevelOutOfRange)
         } else {
-            self.set_x(levels.x)
-                .map_err(|_| Drv8833Error::SetPwm(0))?;
-            self.set_y(levels.y)
-                .map_err(|_| Drv8833Error::SetPwm(1))?;
-            self.set_z(levels.z)
-                .map_err(|_| Drv8833Error::SetPwm(2))?;
+            self.set_x(levels.x).map_err(|_| Drv8833Error::SetPwm(0))?;
+            self.set_y(levels.y).map_err(|_| Drv8833Error::SetPwm(1))?;
+            self.set_z(levels.z).map_err(|_| Drv8833Error::SetPwm(2))?;
 
             Ok(())
         }

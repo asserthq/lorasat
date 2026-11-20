@@ -11,7 +11,7 @@ use lora_phy::{
 
 use embedded_hal_async::{digital::Wait, spi::SpiDevice};
 
-use super::error::Sx1262Error;
+use super::error::LoraError;
 
 pub struct RadioSx1262<SPI, CTRL, WAIT, DLY>
 where
@@ -43,7 +43,7 @@ where
         rf_switch_tx: Option<CTRL>,
         delay: DLY,
         freq_hz: u32,
-    ) -> Result<Self, Sx1262Error> {
+    ) -> Result<Self, LoraError> {
         let iv = GenericSx126xInterfaceVariant::new(
             reset,
             irq_dio1,
@@ -51,7 +51,7 @@ where
             rf_switch_rx,
             rf_switch_tx,
         )
-        .map_err(|_| Sx1262Error::CreateInterfaceVariant)?;
+        .map_err(|_| LoraError::CreateInterfaceVariant)?;
         let config = sx126x::Config {
             chip: Sx1262,
             tcxo_ctrl: Some(TcxoCtrlVoltage::Ctrl1V8),
@@ -60,7 +60,7 @@ where
         };
         let mut lora = LoRa::new(Sx126x::new(spi, iv, config), false, delay)
             .await
-            .map_err(|_| Sx1262Error::CreateLora)?;
+            .map_err(|_| LoraError::CreateLora)?;
 
         let mod_params = lora
             .create_modulation_params(
@@ -69,17 +69,17 @@ where
                 CodingRate::_4_5,
                 freq_hz,
             )
-            .map_err(|_| Sx1262Error::CreateModulationParams)?;
+            .map_err(|_| LoraError::CreateModulationParams)?;
 
         let preamble_len = 8;
 
         let rx_pkt_params = lora
             .create_rx_packet_params(preamble_len, false, 255, true, false, &mod_params)
-            .map_err(|_| Sx1262Error::CreateRxPacketParams)?;
+            .map_err(|_| LoraError::CreateRxPacketParams)?;
 
         let tx_pkt_params = lora
             .create_tx_packet_params(preamble_len, false, true, false, &mod_params)
-            .map_err(|_| Sx1262Error::CreateTxPacketParams)?;
+            .map_err(|_| LoraError::CreateTxPacketParams)?;
 
         Ok(Self {
             lora,
@@ -97,15 +97,15 @@ where
     WAIT: Wait,
     DLY: DelayNs,
 {
-    type Error = Sx1262Error;
+    type Error = LoraError;
 
     async fn send(&mut self, frame: &[u8]) -> Result<(), Self::Error> {
         self.lora
             .prepare_for_tx(&self.mod_params, &mut self.tx_pkt_params, 20, frame)
             .await
-            .map_err(|_| Sx1262Error::PrepareForTx)?;
+            .map_err(|_| LoraError::PrepareForTx)?;
 
-        self.lora.tx().await.map_err(|_| Sx1262Error::Tx)?;
+        self.lora.tx().await.map_err(|_| LoraError::Tx)?;
         debug!("radio tx bytes: {:?}", frame);
         Ok(())
     }
@@ -114,13 +114,13 @@ where
         self.lora
             .prepare_for_rx(RxMode::Continuous, &self.mod_params, &self.rx_pkt_params)
             .await
-            .map_err(|_| Sx1262Error::PrepareForRx)?;
+            .map_err(|_| LoraError::PrepareForRx)?;
 
         let (length, _status) = self
             .lora
             .rx(&self.rx_pkt_params, frame)
             .await
-            .map_err(|_| Sx1262Error::Rx)?;
+            .map_err(|_| LoraError::Rx)?;
 
         Ok(length as usize)
     }

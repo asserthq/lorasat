@@ -1,18 +1,7 @@
-pub mod error;
-
+pub mod map;
+pub mod queue;
 pub mod ram;
 
-pub mod queue;
-pub mod sequential;
-
-pub use error::StorageError;
-
-pub use queue::{
-    BorrowedNorFlash, SequentialQueue, SequentialQueueConfigError, SequentialQueueError,
-};
-pub use ram::{RamKeyValueStorage, RamStorage};
-
-pub use sequential::{
-    LayoutError, Postcard, SatelliteStorage, StorageArea, StorageLayout, TypedStorageError,
-    decode_record,
-};
+pub use map::{SequentialMap, SequentialMapConfigError, SequentialMapError, open_map};
+pub use queue::{SequentialQueue, SequentialQueueConfigError, SequentialQueueError, open_queue};
+pub use ram::{RamMapStorage, RamQueueStorage, RamStorageError};

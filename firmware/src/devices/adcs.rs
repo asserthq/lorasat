@@ -1,9 +1,9 @@
 use embassy_stm32::gpio::Output;
 use sat_drivers::{
     coils::{CoilsDrv8833, UnusedInput},
-    imu::{ImuBmi088, ImuError},
-    mag::{MagError, MagMmc5983},
-    veml6030::{SunSensorError, SunSensorImpl},
+    imu::{Bmi088Error, ImuBmi088},
+    mag::{MagMmc5983, Mmc5983Error},
+    sun_sensors::{SunSensorsVeml6030, Veml6030Error},
 };
 
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
 
 pub(crate) type Magnetometer = MagMmc5983<SharedI2cDevice>;
 pub(crate) type Imu = ImuBmi088<SharedI2cDevice, SharedI2cDevice>;
-pub(crate) type SunSensors = SunSensorImpl<SharedBlockingI2cDevice>;
+pub(crate) type SunSensors =
+    SunSensorsVeml6030<SharedI2cDevice, SharedBlockingI2cDevice, SharedBlockingI2cDevice>;
 pub(crate) type BoardCoils = CoilsDrv8833<
     Tim4PwmChannel,
     Tim4PwmChannel,
@@ -40,20 +41,20 @@ pub(crate) enum AdcsInitError {
     SunSensor,
 }
 
-impl From<MagError> for AdcsInitError {
-    fn from(_: MagError) -> Self {
+impl From<Mmc5983Error> for AdcsInitError {
+    fn from(_: Mmc5983Error) -> Self {
         Self::Magnetometer
     }
 }
 
-impl From<ImuError> for AdcsInitError {
-    fn from(_: ImuError) -> Self {
+impl From<Bmi088Error> for AdcsInitError {
+    fn from(_: Bmi088Error) -> Self {
         Self::Imu
     }
 }
 
-impl From<SunSensorError> for AdcsInitError {
-    fn from(_: SunSensorError) -> Self {
+impl From<Veml6030Error> for AdcsInitError {
+    fn from(_: Veml6030Error) -> Self {
         Self::SunSensor
     }
 }
@@ -69,8 +70,17 @@ pub(crate) async fn init(
     let magnetometer = MagMmc5983::new(i2c.bus1(), &mut delay).await?;
     let imu = ImuBmi088::new(i2c.bus1(), i2c.bus1(), &mut delay).await?;
 
-    // Illumination sensor is connected to another physical bus.
-    let mut sun_sensors = SunSensorImpl::new(i2c.bus2());
+    // Two sensors share each physical bus. Every sensor receives its own
+    // mutex-backed device handle, while I2C2/I2C3 use blocking transactions
+    // through an async adapter.
+    let mut sun_sensors = SunSensorsVeml6030::new(
+        i2c.bus1(),
+        i2c.bus1(),
+        i2c.bus2(),
+        i2c.bus2(),
+        i2c.bus3(),
+        i2c.bus3(),
+    );
     sun_sensors.init().await?;
 
     let CoilsParts {

@@ -9,7 +9,7 @@ use examples_std::{
 };
 use sat_core::{net::DatagramSocket, storage::QueueStorage};
 use sat_csp::{RunnerBuilder, StackResources};
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use test_utils::host::UdpCspInterface;
 use tokio::time::{Duration, sleep};
 
@@ -48,7 +48,7 @@ async fn main() -> io::Result<()> {
 }
 
 async fn store_packets(mut socket: impl DatagramSocket) -> io::Result<()> {
-    let mut storage = RamStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
+    let mut storage = RamQueueStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
     let mut buffer = [0; RECEIVE_BUFFER_SIZE];
     let mut received = 0_u64;
     loop {
@@ -68,7 +68,7 @@ async fn store_packets(mut socket: impl DatagramSocket) -> io::Result<()> {
                 received = received.saturating_add(1);
                 eprintln!(
                     "rejected #{received}: storage {:?}: {error:?}; queued={}, earlier entries retained",
-                    RamStorage::<ENTRY_SIZE, QUEUE_DEPTH>::error_kind(&error),
+                    RamQueueStorage::<ENTRY_SIZE, QUEUE_DEPTH>::error_kind(&error),
                     storage.len(),
                 );
             }

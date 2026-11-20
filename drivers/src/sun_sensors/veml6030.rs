@@ -7,6 +7,11 @@ use veml6030::{SlaveAddr, Veml6030};
 
 use super::error::Veml6030Error;
 
+/// Six VEML6030 sensors, two on each physical I²C bus.
+///
+/// Each sensor owns an I²C device handle. Handles for one bus may point to the
+/// same mutex-backed physical bus. Blocking buses can be used through an
+/// async adapter such as `embassy_embedded_hal::adapter::BlockingAsync`.
 pub struct SunSensorsVeml6030<I2C1, I2C2, I2C3> {
     x_pos: Veml6030<I2C1>,
     x_neg: Veml6030<I2C1>,
@@ -22,6 +27,8 @@ where
     I2C2: I2c,
     I2C3: I2c,
 {
+    /// Creates sensors using the fixed board address layout:
+    /// `0x10` for positive faces and `0x48` for negative faces.
     pub fn new(
         x_pos_bus: I2C1,
         x_neg_bus: I2C1,
@@ -41,32 +48,12 @@ where
     }
 
     pub async fn init(&mut self) -> Result<(), Veml6030Error> {
-        self.x_pos
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::PositiveX))?;
-        self.x_neg
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::NegativeX))?;
-        self.y_pos
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::PositiveY))?;
-        self.y_neg
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::NegativeY))?;
-        self.z_pos
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::PositiveZ))?;
-        self.z_neg
-            .enable()
-            .await
-            .map_err(|_| Veml6030Error::Init(BodyFace::NegativeZ))?;
-
-        Ok(())
+        enable(&mut self.x_pos, BodyFace::PositiveX).await?;
+        enable(&mut self.x_neg, BodyFace::NegativeX).await?;
+        enable(&mut self.y_pos, BodyFace::PositiveY).await?;
+        enable(&mut self.y_neg, BodyFace::NegativeY).await?;
+        enable(&mut self.z_pos, BodyFace::PositiveZ).await?;
+        enable(&mut self.z_neg, BodyFace::NegativeZ).await
     }
 }
 
@@ -79,44 +66,27 @@ where
     type Error = Veml6030Error;
 
     async fn read(&mut self) -> Result<BodyIlluminance, Self::Error> {
-        let x_pos = self
-            .x_pos
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::PositiveX))?;
-        let x_neg = self
-            .x_neg
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::NegativeX))?;
-        let y_pos = self
-            .y_pos
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::PositiveY))?;
-        let y_neg = self
-            .y_neg
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::NegativeY))?;
-        let z_pos = self
-            .z_pos
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::PositiveZ))?;
-        let z_neg = self
-            .z_neg
-            .read_lux()
-            .await
-            .map_err(|_| Veml6030Error::Read(BodyFace::NegativeZ))?;
-
         Ok(BodyIlluminance {
-            x_pos,
-            x_neg,
-            y_pos,
-            y_neg,
-            z_pos,
-            z_neg,
+            x_pos: read_lux(&mut self.x_pos, BodyFace::PositiveX).await?,
+            x_neg: read_lux(&mut self.x_neg, BodyFace::NegativeX).await?,
+            y_pos: read_lux(&mut self.y_pos, BodyFace::PositiveY).await?,
+            y_neg: read_lux(&mut self.y_neg, BodyFace::NegativeY).await?,
+            z_pos: read_lux(&mut self.z_pos, BodyFace::PositiveZ).await?,
+            z_neg: read_lux(&mut self.z_neg, BodyFace::NegativeZ).await?,
         })
     }
+}
+
+async fn enable<I2C: I2c>(sensor: &mut Veml6030<I2C>, face: BodyFace) -> Result<(), Veml6030Error> {
+    sensor.enable().await.map_err(|_| Veml6030Error::Init(face))
+}
+
+async fn read_lux<I2C: I2c>(
+    sensor: &mut Veml6030<I2C>,
+    face: BodyFace,
+) -> Result<f32, Veml6030Error> {
+    sensor
+        .read_lux()
+        .await
+        .map_err(|_| Veml6030Error::Read(face))
 }

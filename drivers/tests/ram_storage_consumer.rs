@@ -8,7 +8,7 @@ use std::{
 
 use futures::{Future, executor::block_on};
 use sat_core::storage::QueueStorage;
-use sat_drivers::storage::{RamStorage, StorageError};
+use sat_drivers::storage::{RamQueueStorage, RamStorageError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Acknowledgement {
@@ -132,7 +132,7 @@ fn missing_ack_retains_head_and_retry_delivers_in_fifo_order() {
     block_on(async {
         let first: &[u8] = b"\x00\xffsubscriber packet\x00";
         let second: &[u8] = b"second packet";
-        let mut storage = RamStorage::<64, 2>::new();
+        let mut storage = RamQueueStorage::<64, 2>::new();
         storage.append(first).await.unwrap();
         storage.append(second).await.unwrap();
         let mut consumer = MockConsumer::new([
@@ -181,7 +181,7 @@ fn missing_ack_retains_head_and_retry_delivers_in_fifo_order() {
 fn consumer_failure_keeps_record_for_a_later_attempt() {
     block_on(async {
         let packet: &[u8] = b"keep until confirmed";
-        let mut storage = RamStorage::<64, 2>::new();
+        let mut storage = RamQueueStorage::<64, 2>::new();
         storage.append(packet).await.unwrap();
         let mut consumer = MockConsumer::new([
             (packet, Err(ConsumerError::Disconnected)),
@@ -211,14 +211,14 @@ fn consumer_failure_keeps_record_for_a_later_attempt() {
 fn small_buffer_never_calls_consumer_or_removes_record() {
     block_on(async {
         let packet: &[u8] = b"complete packet";
-        let mut storage = RamStorage::<64, 2>::new();
+        let mut storage = RamQueueStorage::<64, 2>::new();
         storage.append(packet).await.unwrap();
         let mut consumer = MockConsumer::new([(packet, Ok(Acknowledgement::Confirmed))]);
         let mut small = [0xa5; 2];
 
         assert_eq!(
             deliver_next(&mut storage, &mut consumer, &mut small).await,
-            Err(DeliveryError::Storage(StorageError::BufferTooSmall {
+            Err(DeliveryError::Storage(RamStorageError::BufferTooSmall {
                 length: small.len(),
                 required: packet.len(),
             }))
@@ -240,7 +240,7 @@ fn small_buffer_never_calls_consumer_or_removes_record() {
 #[test]
 fn empty_record_is_delivered_but_empty_queue_does_not_call_consumer() {
     block_on(async {
-        let mut storage = RamStorage::<64, 2>::new();
+        let mut storage = RamQueueStorage::<64, 2>::new();
         let mut consumer = MockConsumer::new([(b"".as_slice(), Ok(Acknowledgement::Confirmed))]);
 
         assert_eq!(
@@ -263,7 +263,7 @@ fn empty_record_is_delivered_but_empty_queue_does_not_call_consumer() {
 #[test]
 fn canceling_consumer_wait_before_ack_keeps_ram_record() {
     let packet: &[u8] = b"pending acknowledgement";
-    let mut storage = RamStorage::<64, 2>::new();
+    let mut storage = RamQueueStorage::<64, 2>::new();
     block_on(storage.append(packet)).unwrap();
     let mut consumer = MockConsumer::new([
         (packet, Ok(Acknowledgement::Confirmed)),

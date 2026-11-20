@@ -39,5 +39,6 @@ bmi088-driver = { git = "https://github.com/holsatus/bmi088-driver.git", rev="13
 w25 = { git = "https://github.com/asserthq/w25.git", rev="1a3bb5a", features = ["async", "defmt"] }
 
 [dev-dependencies]
+embassy-embedded-hal = "0.6.0"
 futures = { version = "0.3", features = ["executor"] }
 critical-section = { version = "1.2.0", features = ["std"] }

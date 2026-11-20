@@ -4,16 +4,44 @@ use embedded_storage_async::nor_flash::{
     ErrorType, MultiwriteNorFlash, NorFlash, NorFlashError, NorFlashErrorKind, ReadNorFlash,
 };
 use futures::executor::block_on;
-use sat_core::storage::{QueueErrorKind, QueueMetadata, QueueStorage};
+use sat_core::storage::{MapStorage, QueueErrorKind, QueueMetadata, QueueStorage};
 use sat_drivers::storage::{
-    RamStorage, SatelliteStorage, SequentialQueue, SequentialQueueConfigError,
-    SequentialQueueError, StorageError, StorageLayout,
+    RamQueueStorage, RamStorageError, SequentialQueue, SequentialQueueConfigError,
+    SequentialQueueError, open_map, open_queue,
 };
 use sequential_storage::{
     Error as BackendError,
     cache::{Cache, Uncached},
+    map::{Key, SerializationError},
     queue::{QueueConfig, QueueConfigError, QueueStorage as SequentialQueueStorage},
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfigKey {
+    Main,
+    Backup,
+}
+
+impl Key for ConfigKey {
+    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
+        let byte = buffer
+            .first_mut()
+            .ok_or(SerializationError::BufferTooSmall)?;
+        *byte = match self {
+            Self::Main => 0,
+            Self::Backup => 1,
+        };
+        Ok(1)
+    }
+
+    fn deserialize_from(buffer: &[u8]) -> Result<(Self, usize), SerializationError> {
+        match buffer.first() {
+            Some(0) => Ok((Self::Main, 1)),
+            Some(1) => Ok((Self::Backup, 1)),
+            _ => Err(SerializationError::InvalidData),
+        }
+    }
+}
 
 const PAGE: usize = 256;
 type NoCache = Cache<Uncached, Uncached, Uncached>;
@@ -228,27 +256,50 @@ async fn contract<S: QueueStorage>(mut storage: S, maximum: usize) -> S {
 
 #[test]
 fn ram_obeys_fifo_contract() {
-    block_on(contract(RamStorage::<32, 8>::new(), 32));
+    block_on(contract(RamQueueStorage::<32, 8>::new(), 32));
 }
 
 #[test]
 fn flash_obeys_fifo_contract() {
-    let queue = SequentialQueue::<_, 32>::new(Nor::<1, 1>::new(2), 0..2 * PAGE as u32).unwrap();
+    let queue = open_queue::<_, 32>(Nor::<1, 1>::new(2), 0..2 * PAGE as u32).unwrap();
     block_on(contract(queue, 32));
 }
 
 #[test]
 fn word_aligned_flash_obeys_fifo_contract() {
-    let queue = SequentialQueue::<_, 16>::new(Nor::<4, 4>::new(2), 0..2 * PAGE as u32).unwrap();
+    let queue = open_queue::<_, 16>(Nor::<4, 4>::new(2), 0..2 * PAGE as u32).unwrap();
     block_on(contract(queue, 16));
 }
 
 #[test]
+fn sequential_map_accepts_enum_keys() {
+    block_on(async {
+        let mut map =
+            open_map::<ConfigKey, _, 32>(Nor::<1, 1>::new(2), 0..2 * PAGE as u32).unwrap();
+
+        map.store(&ConfigKey::Main, b"first").await.unwrap();
+        map.store(&ConfigKey::Backup, b"second").await.unwrap();
+        map.store(&ConfigKey::Main, b"updated").await.unwrap();
+
+        let mut buffer = [0; 16];
+        let length = map
+            .load(&ConfigKey::Main, &mut buffer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buffer[..length], b"updated");
+        assert!(map.remove(&ConfigKey::Main).await.unwrap());
+        assert!(!map.remove(&ConfigKey::Main).await.unwrap());
+        assert_eq!(map.load(&ConfigKey::Main, &mut buffer).await.unwrap(), None);
+    });
+}
+
+#[test]
 fn existing_storage_implementations_can_use_provided_defaults() {
-    struct Defaults(RamStorage<8, 2>);
+    struct Defaults(RamQueueStorage<8, 2>);
 
     impl QueueStorage for Defaults {
-        type Error = StorageError;
+        type Error = RamStorageError;
 
         async fn append(&mut self, entry: &[u8]) -> Result<(), Self::Error> {
             self.0.append(entry).await
@@ -267,10 +318,10 @@ fn existing_storage_implementations_can_use_provided_defaults() {
         }
     }
 
-    let storage = Defaults(RamStorage::new());
+    let storage = Defaults(RamQueueStorage::new());
     assert_eq!(storage.max_entry_size(), None);
     assert_eq!(
-        Defaults::error_kind(&StorageError::Full),
+        Defaults::error_kind(&RamStorageError::Full),
         QueueErrorKind::Other
     );
 }
@@ -278,29 +329,23 @@ fn existing_storage_implementations_can_use_provided_defaults() {
 #[test]
 fn errors_have_portable_kinds() {
     for (error, kind) in [
-        (StorageError::Full, QueueErrorKind::Full),
+        (RamStorageError::Full, QueueErrorKind::Full),
         (
-            StorageError::EntryTooLong {
+            RamStorageError::EntryTooLong {
                 length: 9,
                 maximum: 8,
             },
             QueueErrorKind::EntryTooLong,
         ),
         (
-            StorageError::BufferTooSmall {
+            RamStorageError::BufferTooSmall {
                 length: 3,
                 required: 8,
             },
             QueueErrorKind::BufferTooSmall,
         ),
-        (StorageError::CorruptEntry, QueueErrorKind::CorruptEntry),
-        (StorageError::InvalidRegion, QueueErrorKind::Other),
-        (
-            StorageError::Flash(sat_drivers::flash::Error::Spi),
-            QueueErrorKind::Media,
-        ),
     ] {
-        assert_eq!(RamStorage::<8, 2>::error_kind(&error), kind);
+        assert_eq!(RamQueueStorage::<8, 2>::error_kind(&error), kind);
     }
 
     for (error, kind) in [
@@ -359,7 +404,7 @@ fn constructor_checks_bounds_before_upstream_configuration() {
     ] {
         assert!(
             matches!(
-                SequentialQueue::<_, 16>::new(Nor::<1, 1>::new(2), Range { start, end }),
+                open_queue::<_, 32>(Nor::<1, 1>::new(2), Range { start, end }),
                 Err(SequentialQueueConfigError::OutOfBounds)
             ),
             "range {start}..{end}"
@@ -380,26 +425,26 @@ fn constructor_checks_bounds_before_upstream_configuration() {
             QueueConfigError::EndRangeNotAtPageBoundary,
         ),
     ] {
-        match SequentialQueue::<_, 16>::new(Nor::<1, 1>::new(2), range) {
+        match open_queue::<_, 32>(Nor::<1, 1>::new(2), range) {
             Err(SequentialQueueConfigError::Queue(error)) => assert_eq!(error, expected),
             _ => panic!("expected upstream configuration error {expected:?}"),
         }
     }
 
     for range in [0..PAGE as u32, PAGE as u32..capacity, 0..capacity] {
-        let queue = SequentialQueue::<_, 16>::new(Nor::<1, 1>::new(2), range).unwrap();
+        let queue = open_queue::<_, 32>(Nor::<1, 1>::new(2), range).unwrap();
         let flash = queue.into_inner();
         assert!(flash.bytes.iter().all(|byte| *byte == 0xff));
         assert!(flash.erased.is_empty());
     }
     assert!(matches!(
-        SequentialQueue::<_, 16>::new(Nor::<4, 4, 16>::new(1), 0..16),
+        open_queue::<_, 16>(Nor::<4, 4, 16>::new(1), 0..16),
         Err(SequentialQueueConfigError::Queue(
             QueueConfigError::PagesTooSmall
         ))
     ));
     assert!(matches!(
-        SequentialQueue::<_, 64>::new(Nor::<64, 64, 1024>::new(1), 0..1024),
+        open_queue::<_, 64>(Nor::<64, 64, 1024>::new(1), 0..1024),
         Err(SequentialQueueConfigError::Queue(
             QueueConfigError::WordSizeTooLarge
         ))
@@ -408,7 +453,7 @@ fn constructor_checks_bounds_before_upstream_configuration() {
 
 async fn limit<const BUFFER: usize, F: MultiwriteNorFlash>(flash: F, maximum: usize) {
     let end = flash.capacity() as u32;
-    let mut queue = SequentialQueue::<_, BUFFER>::new(flash, 0..end).unwrap();
+    let mut queue = open_queue::<_, BUFFER>(flash, 0..end).unwrap();
     assert_eq!(queue.max_entry_size(), Some(maximum));
     let payload = vec![0x79; maximum];
     queue.append(&payload).await.unwrap();
@@ -443,7 +488,7 @@ fn advertised_limit_accounts_for_scratch_alignment_page_overhead_and_u16() {
 #[test]
 fn odd_caller_buffers_need_no_flash_alignment_and_receive_no_padding() {
     block_on(async {
-        let mut queue = SequentialQueue::<_, 16>::new(Nor::<4, 4>::new(1), 0..PAGE as u32).unwrap();
+        let mut queue = open_queue::<_, 16>(Nor::<4, 4>::new(1), 0..PAGE as u32).unwrap();
         queue.append(b"seven!!").await.unwrap();
         let mut small = [0x51; 6];
         let error = queue.peek(&mut small).await.unwrap_err();
@@ -474,37 +519,37 @@ fn odd_caller_buffers_need_no_flash_alignment_and_receive_no_padding() {
 fn completed_append_pop_and_clear_survive_byte_preserving_reopen() {
     block_on(async {
         let range = PAGE as u32..3 * PAGE as u32;
-        let mut queue = SequentialQueue::<_, 32>::new(Nor::<1, 1>::new(4), range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(Nor::<1, 1>::new(4), range.clone()).unwrap();
         queue.append(b"first\0\xff").await.unwrap();
         queue.append(b"second").await.unwrap();
         let flash = queue.into_inner();
         let appended = flash.bytes.clone();
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         head(&mut queue, b"first\0\xff").await;
         head(&mut queue, b"first\0\xff").await;
         let flash = queue.into_inner();
         assert_eq!(flash.bytes, appended);
 
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         assert!(queue.pop().await.unwrap());
         let flash = queue.into_inner();
         let popped = flash.bytes.clone();
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         head(&mut queue, b"second").await;
         let flash = queue.into_inner();
         assert_eq!(flash.bytes, popped);
 
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         queue.clear().await.unwrap();
         let flash = queue.into_inner();
         assert!(flash.bytes[PAGE..3 * PAGE].iter().all(|byte| *byte == 0xff));
         let cleared = flash.bytes.clone();
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         empty(&mut queue).await;
         let flash = queue.into_inner();
         assert_eq!(flash.bytes, cleared);
 
-        let mut queue = SequentialQueue::<_, 32>::new(flash, range).unwrap();
+        let mut queue = open_queue::<_, 32>(flash, range).unwrap();
         queue.append(b"after reopen").await.unwrap();
         head(&mut queue, b"after reopen").await;
     });
@@ -514,14 +559,14 @@ fn completed_append_pop_and_clear_survive_byte_preserving_reopen() {
 fn consumed_sectors_wrap_without_overwriting_live_entries() {
     block_on(async {
         let range = 0..2 * PAGE as u32;
-        let mut queue = SequentialQueue::<_, 256>::new(Nor::<1, 1>::new(2), range.clone()).unwrap();
+        let mut queue = open_queue::<_, 256>(Nor::<1, 1>::new(2), range.clone()).unwrap();
         queue.append(&[0; 200]).await.unwrap();
         queue.append(&[1; 200]).await.unwrap();
         for sequence in 2_u8..12 {
             head(&mut queue, &[sequence - 2; 200]).await;
             assert!(queue.pop().await.unwrap());
             queue.append(&[sequence; 200]).await.unwrap();
-            queue = SequentialQueue::new(queue.into_inner(), range.clone()).unwrap();
+            queue = open_queue::<_, 256>(queue.into_inner(), range.clone()).unwrap();
             head(&mut queue, &[sequence - 1; 200]).await;
         }
         head(&mut queue, &[10; 200]).await;
@@ -543,7 +588,7 @@ fn all_queue_operations_including_clear_stay_inside_the_region() {
         flash.bytes[3 * PAGE..].fill(0xac);
         let before = flash.bytes.clone();
         let range = PAGE as u32..3 * PAGE as u32;
-        let queue = SequentialQueue::<_, 32>::new(flash, range.clone()).unwrap();
+        let queue = open_queue::<_, 32>(flash, range.clone()).unwrap();
         let mut queue = contract(queue, 32).await;
         queue.clear().await.unwrap();
         let flash = queue.into_inner();
@@ -561,67 +606,6 @@ fn all_queue_operations_including_clear_stay_inside_the_region() {
 }
 
 #[test]
-fn satellite_queue_adapters_borrow_the_backend_and_preserve_raw_apis() {
-    block_on(async {
-        let mut flash = Nor::<1, 1>::new(6);
-        flash.bytes[4 * PAGE..].fill(0x96);
-        let layout = StorageLayout {
-            telemetry: 0..2 * PAGE as u32,
-            client_packets: 2 * PAGE as u32..4 * PAGE as u32,
-            settings: 4 * PAGE as u32..6 * PAGE as u32,
-        };
-        let mut storage = SatelliteStorage::new(flash, layout.clone()).unwrap();
-        storage
-            .client_packet_queue::<32>()
-            .append(b"client")
-            .await
-            .unwrap();
-        storage
-            .telemetry_queue::<32>()
-            .append(b"telemetry")
-            .await
-            .unwrap();
-        head(&mut storage.client_packet_queue::<32>(), b"client").await;
-        head(&mut storage.telemetry_queue::<32>(), b"telemetry").await;
-        assert_eq!(
-            storage
-                .client_packets()
-                .peek(&mut [0; 32])
-                .await
-                .unwrap()
-                .unwrap(),
-            b"client"
-        );
-        storage
-            .telemetry()
-            .push(b"raw record", false)
-            .await
-            .unwrap();
-        assert!(storage.telemetry_queue::<32>().pop().await.unwrap());
-        head(&mut storage.telemetry_queue::<32>(), b"raw record").await;
-
-        let flash = storage.into_inner();
-        let protected = flash.bytes[2 * PAGE..].to_vec();
-        let mut storage = SatelliteStorage::new(flash, layout.clone()).unwrap();
-        storage.telemetry_queue::<32>().clear().await.unwrap();
-        empty(&mut storage.telemetry_queue::<32>()).await;
-        head(&mut storage.client_packet_queue::<32>(), b"client").await;
-        let flash = storage.into_inner();
-        assert_eq!(&flash.bytes[2 * PAGE..], protected.as_slice());
-
-        let mut storage = SatelliteStorage::new(flash, layout).unwrap();
-        assert!(storage.client_packet_queue::<32>().pop().await.unwrap());
-        empty(&mut storage.client_packet_queue::<32>()).await;
-        storage
-            .telemetry_queue::<32>()
-            .append(b"reused")
-            .await
-            .unwrap();
-        head(&mut storage.telemetry_queue::<32>(), b"reused").await;
-    });
-}
-
-#[test]
 fn media_errors_keep_the_original_injected_io_error() {
     block_on(async {
         for (operation, failure) in [
@@ -631,12 +615,11 @@ fn media_errors_keep_the_original_injected_io_error() {
             ("clear", Io::Erase),
         ] {
             let range = 0..2 * PAGE as u32;
-            let mut queue =
-                SequentialQueue::<_, 32>::new(Nor::<1, 1>::new(2), range.clone()).unwrap();
+            let mut queue = open_queue::<_, 32>(Nor::<1, 1>::new(2), range.clone()).unwrap();
             queue.append(b"anchor").await.unwrap();
             let mut flash = queue.into_inner();
             flash.fail_next = Some(failure);
-            let mut queue = SequentialQueue::<_, 32>::new(flash, range).unwrap();
+            let mut queue = open_queue::<_, 32>(flash, range).unwrap();
             let result = match operation {
                 "peek" => queue.peek(&mut [0; 32]).await.map(|_| ()),
                 "append" => queue.append(b"later").await,
@@ -672,7 +655,7 @@ fn an_oversized_raw_head_is_reported_and_retained_not_skipped_or_popped() {
         raw.push(b"later", false).await.unwrap();
         let (flash, _) = raw.destroy();
         let original = flash.bytes.clone();
-        let mut queue = SequentialQueue::<_, 16>::new(flash, range.clone()).unwrap();
+        let mut queue = open_queue::<_, 16>(flash, range.clone()).unwrap();
         for _ in 0..2 {
             let mut caller = [0xb2; 32];
             let error = queue.peek(&mut caller).await.unwrap_err();

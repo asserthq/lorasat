@@ -1,7 +1,7 @@
 use embassy_futures::select::select3;
 use embassy_time::{Duration, Instant, Timer};
 use sat_csp::RdpResources;
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use sat_subsystems::cdh::{CdhConfig, CdhSystem, ControllerHandles};
 
 use crate::{
@@ -33,8 +33,8 @@ pub(crate) async fn run(interface: RadioSx1262, handles: ControllerHandles<'stat
         handles,
         beacon_socket,
         command_listener,
-        RamStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
-        RamStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
+        RamQueueStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
+        RamQueueStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
     );
 
     let _ = select3(runner.run(), cdh.run(), run_rdp_clock(&resources.rdp)).await;
