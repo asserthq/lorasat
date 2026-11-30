@@ -112,3 +112,10 @@ pub(crate) async fn init(
         sun_sensors,
     })
 }
+    Ok(AdcsDevices {
+        magnetometer,
+        imu,
+        coils,
+        sun_sensors,
+    })
+}

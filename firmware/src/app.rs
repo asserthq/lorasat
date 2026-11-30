@@ -71,7 +71,8 @@ pub async fn run(spawner: Spawner) -> ! {
         tasks::cdh::run(platform_radio, controller_handles).expect("CDH task pool is available"),
     );
     spawner.spawn(
-        tasks::adcs::run(magnetometer, coils, adcs_handle).expect("ADCS task pool is available"),
+        tasks::adcs::run(magnetometer, coils, gyro, adcs_handle)
+            .expect("ADCS task pool is available"),
     );
     spawner.spawn(tasks::eps::run(eps_handle).expect("EPS task pool is available"));
 

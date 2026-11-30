@@ -13,7 +13,7 @@ use embassy_time::Instant;
 use nalgebra::Vector3;
 
 // Импортируем интерфейсы и типы из ядра программы (core).
-use sat_core::adcs::{AdcsCommand, AdcsEvent, AdcsMode, BdotAlgorithm, Coils, Mag};
+use sat_core::adcs::{AdcsCommand, AdcsEvent, AdcsMode, BdotAlgorithm, Coils, Imu, Mag};
 
 // Импортируем общий интерфейс задержки.
 use sat_core::time::Delay;
@@ -35,8 +35,9 @@ pub struct AdcsState {
 // A — конкретный драйвер катушек, реализующий интерфейс Coils.
 // D — реализация задержки, соответствующая интерфейсу Delay.
 // Благодаря обобщениям ядро управления не зависит от конкретных моделей устройств.
-pub struct AdcsSystem<'a, M: Mag, A: Coils, D: Delay> {
-    mag: M,              // Объект для чтения магнитного поля.
+pub struct AdcsSystem<'a, M: Mag, A: Coils, I: Imu, D: Delay> {
+    mag: M, // Объект для чтения магнитного поля.
+    imu: I,
     coils: A,            // Объект для управления катушками.
     delay: D,            // Объект для организации временных задержек.
     state: AdcsState,    // Текущее состояние СОС.
@@ -49,9 +50,10 @@ pub struct AdcsSystem<'a, M: Mag, A: Coils, D: Delay> {
 // Реализуем методы для работы подсистемы СОС.
 impl<'a, M: Mag, A: Coils, D: Delay> AdcsSystem<'a, M, A, D> {
     // Создаёт экземпляр СОС и принимает необходимые аппаратные компоненты.
-    pub fn new(mag: M, coils: A, delay: D, handle: AdcsHandle<'a>) -> Self {
+    pub fn new(mag: M, imu: I, coils: A, delay: D, handle: AdcsHandle<'a>) -> Self {
         Self {
-            mag,                           // Сохраняем переданный магнитометр.
+            mag, // Сохраняем переданный магнитометр.
+            imu,
             coils,                         // Сохраняем драйвер катушек.
             delay,                         // Сохраняем механизм задержки.
             state: AdcsState::default(),   // Инициализируем состояние значениями по умолчанию.
