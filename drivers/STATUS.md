@@ -135,11 +135,19 @@ reopen/wrap, изоляцию clear, generic API поверх AsyncW25Q64/mock S
 - RAM не переживает restart. `clear` логически освобождает записи, но не затирает
   гарантированно их прежние байты.
 
-Проверки, перечисленные выше, относятся к прежним ревизиям. При локальном объединении
-с master изолированно проверены RAM FIFO/SharedQueue, storage-контракты и Payload;
-ASP собран и проверен через UDP smoke-тест. Harness подключает рабочие исходники,
-но не заменяет сборку всего пакета: её блокируют ошибки конструктора
-`src/flash/w25q.rs`, уже присутствующие в master (`hold`, `wp`, возврат без `Ok`).
+Проверки выше относятся к прежним ревизиям. После объединения с master `697ab7f`
+ошибки конструктора `src/flash/w25q.rs` исправлены upstream. Без временного harness
+прошла команда `cargo test -p sat-core -p sat-csp -p sat-drivers -p sat-subsystems
+--no-default-features --features log --locked --offline`, включая RAM FIFO,
+SharedQueue, storage-контракты и 69 Payload-тестов. `cargo check` этих четырёх
+пакетов с default features для `thumbv7em-none-eabihf` также прошёл.
+
+`cargo check -p host-sil --bin asp --locked --offline` проходит, но обычная сборка
+ASP/GS на Windows не линкуется из-за отсутствующих `_defmt_*` symbols.
+`cargo build -p host-sil --bins --locked --offline` дополнительно выявляет старый
+CDH API в `host-sil/src/bin/sat/channels.rs`. `cargo check -p examples-std --bins
+--locked --offline` блокируют отсутствующие `mock::phy` и `csp_demo::MTU`.
+Полная сборка workspace и аппаратная проверка не подтверждены.
 Ожидания переполнения в host-примерах адаптированы под байтовый бюджет.
 
 ### Удалённые прототипы
