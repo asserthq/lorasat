@@ -14,7 +14,7 @@ use sat_core::{
     protocol::Beacon,
     storage::{QueueErrorKind, QueueMetadata},
 };
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -62,12 +62,12 @@ impl<Marker> DatagramSocket for MockSocket<Marker> {
 }
 
 type MockPayload<'a> =
-    PayloadSystem<'a, MockSocket<&'static str>, MockSocket<u8>, RamStorage<32, 2>>;
+    PayloadSystem<'a, MockSocket<&'static str>, MockSocket<u8>, RamQueueStorage<32, 2>>;
 
 fn mock_payload<'a>(
     events: DynamicSender<'a, PayloadEvent>,
     commands: DynamicReceiver<'a, PayloadCommand>,
-    storage: RamStorage<32, 2>,
+    storage: RamQueueStorage<32, 2>,
 ) -> MockPayload<'a> {
     PayloadSystem::new(
         MockSocket("ASP beacon"),
@@ -83,7 +83,7 @@ fn mock_payload<'a>(
 fn run_sends_one_pong_per_ping_and_continues_waiting() {
     let commands = Channel::<NoopRawMutex, PayloadCommand, 2>::new();
     let events = Channel::<NoopRawMutex, PayloadEvent, 3>::new();
-    let mut storage = RamStorage::<32, 2>::new();
+    let mut storage = RamQueueStorage::<32, 2>::new();
     run_ready(storage.append(b"retained")).unwrap();
     let mut payload = mock_payload(events.dyn_sender(), commands.dyn_receiver(), storage);
     commands.try_send(PayloadCommand::Ping).unwrap();
@@ -117,7 +117,7 @@ fn full_event_channel_defers_next_command_without_dropping_events() {
     let mut payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     events.try_send(PayloadEvent::Pong).unwrap();
     commands.try_send(PayloadCommand::Ping).unwrap();
@@ -142,7 +142,7 @@ fn cancelled_run_retains_pending_event_for_restart_without_duplicates() {
     let mut payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     events.try_send(PayloadEvent::Pong).unwrap();
     commands.try_send(PayloadCommand::Ping).unwrap();
@@ -170,7 +170,7 @@ fn ping_returns_pong_and_consumes_only_one_command() {
     let mut payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     commands.try_send(PayloadCommand::Ping).unwrap();
     commands.try_send(PayloadCommand::Ping).unwrap();
@@ -188,7 +188,7 @@ fn ping_returns_pong_and_consumes_only_one_command() {
 fn processing_commands_preserves_storage_without_sending_events() {
     let commands = Channel::<NoopRawMutex, PayloadCommand, 2>::new();
     let events = Channel::<NoopRawMutex, PayloadEvent, 3>::new();
-    let mut storage = RamStorage::<32, 2>::new();
+    let mut storage = RamQueueStorage::<32, 2>::new();
     run_ready(storage.append(b"retained")).unwrap();
     let mut payload = mock_payload(events.dyn_sender(), commands.dyn_receiver(), storage);
     for _ in 0..4 {
@@ -215,7 +215,7 @@ fn empty_command_channel_waits_and_cancellation_keeps_receiver_usable() {
     let mut payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     {
         let mut future = core::pin::pin!(payload.process_next_command());
@@ -239,7 +239,7 @@ fn constructor_stores_separate_protocol_handles_and_mandatory_config() {
     let payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     assert_eq!(payload.beacon_socket.0, "ASP beacon");
     assert_eq!(payload.client_socket.0, 7);
@@ -261,7 +261,7 @@ fn constructor_preserves_pending_messages() {
     let _payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     assert_eq!(commands.try_receive(), Ok(PayloadCommand::Ping));
     assert_eq!(commands.try_receive(), Ok(PayloadCommand::Ping));
@@ -277,7 +277,7 @@ fn stored_handles_use_the_provided_channels() {
     let payload = mock_payload(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::new(),
+        RamQueueStorage::new(),
     );
     commands.try_send(PayloadCommand::Ping).unwrap();
     assert_eq!(payload.commands.try_receive(), Ok(PayloadCommand::Ping));
@@ -291,7 +291,7 @@ fn stored_handles_use_the_provided_channels() {
 fn constructor_preserves_existing_queue_and_allows_appending() {
     let commands = Channel::<NoopRawMutex, PayloadCommand, 2>::new();
     let events = Channel::<NoopRawMutex, PayloadEvent, 3>::new();
-    let mut storage = RamStorage::<32, 2>::new();
+    let mut storage = RamQueueStorage::<32, 2>::new();
     run_ready(storage.append(b"retained")).unwrap();
     let mut payload = mock_payload(events.dyn_sender(), commands.dyn_receiver(), storage);
     run_ready(payload.storage.append(b"new")).unwrap();
@@ -424,7 +424,7 @@ impl DatagramSocket for ClientSocket {
     }
 }
 
-type TestPayload<'a> = PayloadSystem<'a, BeaconSocket, ClientSocket, RamStorage<32, 2>>;
+type TestPayload<'a> = PayloadSystem<'a, BeaconSocket, ClientSocket, RamQueueStorage<32, 2>>;
 
 fn setup<'a>(
     events: DynamicSender<'a, PayloadEvent>,
@@ -434,7 +434,7 @@ fn setup<'a>(
     let payload = PayloadSystem::new(
         BeaconSocket(beacon_trace.clone()),
         ClientSocket,
-        RamStorage::new(),
+        RamQueueStorage::new(),
         events,
         commands,
         config(),
@@ -984,7 +984,7 @@ fn beacon_send_errors_leave_receiver_and_control_running_and_state_snapshot_is_i
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     beacon_trace.fail.set(true);
     let now = Rc::new(Cell::new(0));
@@ -1243,7 +1243,7 @@ fn stalled_send_services_commands_and_receiver_without_recreating_send_future() 
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     beacon_trace.blocked.set(true);
     let client_payload = [0xa5; 256];
@@ -1600,14 +1600,14 @@ struct StorageTrace {
 }
 
 struct TracedStorage {
-    inner: RamStorage<272, 2>,
+    inner: RamQueueStorage<272, 2>,
     trace: Rc<StorageTrace>,
 }
 
 impl TracedStorage {
     fn new(trace: Rc<StorageTrace>) -> Self {
         Self {
-            inner: RamStorage::new(),
+            inner: RamQueueStorage::new(),
             trace,
         }
     }
@@ -1650,7 +1650,7 @@ impl QueueStorage for TracedStorage {
             self.inner
                 .append(entry)
                 .await
-                .map_err(|error| RamStorage::<272, 2>::error_kind(&error))
+                .map_err(|error| RamQueueStorage::<272, 2>::error_kind(&error))
         }
     }
 
@@ -1658,21 +1658,21 @@ impl QueueStorage for TracedStorage {
         self.inner
             .peek(buffer)
             .await
-            .map_err(|error| RamStorage::<272, 2>::error_kind(&error))
+            .map_err(|error| RamQueueStorage::<272, 2>::error_kind(&error))
     }
 
     async fn pop(&mut self) -> Result<bool, Self::Error> {
         self.inner
             .pop()
             .await
-            .map_err(|error| RamStorage::<272, 2>::error_kind(&error))
+            .map_err(|error| RamQueueStorage::<272, 2>::error_kind(&error))
     }
 
     async fn clear(&mut self) -> Result<(), Self::Error> {
         self.inner
             .clear()
             .await
-            .map_err(|error| RamStorage::<272, 2>::error_kind(&error))
+            .map_err(|error| RamQueueStorage::<272, 2>::error_kind(&error))
     }
 }
 
@@ -1749,7 +1749,7 @@ fn constructor_initializes_all_client_counters_and_last_client() {
     let (payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let state = payload.state();
     assert!(state.reception_enabled);
@@ -1769,7 +1769,7 @@ fn client_binary_and_empty_payloads_preserve_valid_source_and_clock_time() {
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let binary = [0, 255, 128, 1, 0, 13, 10];
     let empty_source = Endpoint::new(Address::new_unicast(Address::MAX_VALUE - 1).unwrap(), 254);
@@ -1847,7 +1847,7 @@ fn client_queue_is_fifo_and_full_rejects_without_overwriting_or_changing_last_cl
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let sources = [
         client_source(),
@@ -2041,7 +2041,7 @@ fn client_receive_error_waits_one_hundred_ms_without_blocking_commands_or_beacon
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let now = Rc::new(Cell::new(0));
     let mut timer = FakeTimer(now.clone());
@@ -2094,7 +2094,7 @@ fn client_repeated_receive_errors_each_require_a_new_backoff() {
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.fail();
     receive.fail();
@@ -2300,7 +2300,7 @@ fn retained_reliable_reply_precedes_best_effort_client_notification() {
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     payload.pending_event = Some(PayloadEvent::Pong);
     receive.packet(client_source(), &[]);
@@ -2323,7 +2323,7 @@ fn pending_receive_is_not_restarted_by_commands_and_cancelled_run_keeps_queued_d
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     receive.packet(client_source(), b"retained");
@@ -2431,7 +2431,7 @@ fn stalled_beacon_send_leaves_client_receive_and_storage_running() {
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     beacon_trace.blocked.set(true);
     let now = Rc::new(Cell::new(0));
@@ -2511,7 +2511,7 @@ fn direct_reception_commands_apply_before_run_and_report_the_current_mode() {
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.packet(client_source(), b"retained");
     assert!(payload.state().reception_enabled);
@@ -2564,7 +2564,7 @@ fn pause_cancels_pending_receive_without_consuming_or_polling_retained_packets()
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     receive.packet(client_source(), b"retained");
@@ -2628,7 +2628,7 @@ fn paused_transport_packets_resume_in_fifo_order_with_the_resumed_read_timestamp
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let pause = PayloadCommand::SetReceptionEnabled(false);
     commands.try_send(pause).unwrap();
@@ -2790,7 +2790,7 @@ fn paused_reception_keeps_beacons_ping_state_and_configuration_running() {
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let now = Rc::new(Cell::new(0));
     let mut timer = FakeTimer(now.clone());
@@ -2862,7 +2862,7 @@ fn idempotent_reception_commands_do_not_restart_receive_or_poll_it_while_paused(
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     let mut timer = FakeTimer(Rc::new(Cell::new(0)));
@@ -2927,7 +2927,7 @@ fn coalesced_reception_toggles_use_latest_applied_state_and_keep_immutable_snaps
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     let mut timer = FakeTimer(Rc::new(Cell::new(0)));
@@ -2978,7 +2978,7 @@ fn full_events_allow_pause_to_apply_but_defer_resume_and_drop_only_beacon_notifi
     let (mut payload, beacon_trace, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     receive.packet(client_source(), b"retained");
@@ -3058,7 +3058,7 @@ fn paused_transport_errors_are_not_observed_until_resume_and_then_require_backof
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     let pause = PayloadCommand::SetReceptionEnabled(false);
     commands.try_send(pause).unwrap();
@@ -3119,7 +3119,7 @@ fn reception_toggles_do_not_bypass_or_restart_error_backoff_and_mode_is_checked_
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.fail();
     receive.fail();
@@ -3204,7 +3204,7 @@ fn cancelled_runs_preserve_reception_mode_without_reusing_stale_transition_signa
     let (mut payload, _, receive) = setup_receiving(
         events.dyn_sender(),
         commands.dyn_receiver(),
-        RamStorage::<272, 2>::new(),
+        RamQueueStorage::<272, 2>::new(),
     );
     receive.blocked.set(true);
     receive.packet(client_source(), b"retained");

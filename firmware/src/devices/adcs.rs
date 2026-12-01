@@ -1,47 +1,114 @@
-use nalgebra::Vector3;
-use sat_core::adcs::Coils;
-use sat_drivers::mmc5983ma::{MagError, MagMmc5983};
+use embassy_stm32::gpio::Output;
+use sat_drivers::{
+    coils::{CoilsDrv8833, UnusedInput},
+    imu::{Bmi088Error, ImuBmi088},
+    mag::{MagMmc5983, Mmc5983Error},
+    sun_sensors::{SunSensorsVeml6030, Veml6030Error},
+};
 
-use crate::board::I2cBus;
+use crate::{
+    board::{CoilsParts, Tim3PwmChannel, Tim4PwmChannel},
+    resources::shared_i2c::{SharedBlockingI2cDevice, SharedI2cBuses, SharedI2cDevice},
+};
 
-pub(crate) type Magnetometer = MagMmc5983<I2cBus>;
+pub(crate) type Magnetometer = MagMmc5983<SharedI2cDevice>;
+pub(crate) type Imu = ImuBmi088<SharedI2cDevice, SharedI2cDevice>;
+pub(crate) type SunSensors =
+    SunSensorsVeml6030<SharedI2cDevice, SharedBlockingI2cDevice, SharedBlockingI2cDevice>;
+pub(crate) type BoardCoils = CoilsDrv8833<
+    Tim4PwmChannel,
+    Tim4PwmChannel,
+    Tim3PwmChannel,
+    Tim3PwmChannel,
+    Tim3PwmChannel,
+    Tim3PwmChannel,
+    Output<'static>,
+    UnusedInput,
+    UnusedInput,
+>;
 
 pub(crate) struct AdcsDevices {
     pub magnetometer: Magnetometer,
-    pub coils: DisabledCoils,
+    pub imu: Imu,
+    pub coils: BoardCoils,
+    pub sun_sensors: SunSensors,
 }
 
-pub(crate) async fn init(i2c: I2cBus) -> Result<AdcsDevices, MagError> {
+#[derive(Debug, defmt::Format)]
+pub(crate) enum AdcsInitError {
+    Magnetometer,
+    Imu,
+    SunSensor,
+}
+
+impl From<Mmc5983Error> for AdcsInitError {
+    fn from(_: Mmc5983Error) -> Self {
+        Self::Magnetometer
+    }
+}
+
+impl From<Bmi088Error> for AdcsInitError {
+    fn from(_: Bmi088Error) -> Self {
+        Self::Imu
+    }
+}
+
+impl From<Veml6030Error> for AdcsInitError {
+    fn from(_: Veml6030Error) -> Self {
+        Self::SunSensor
+    }
+}
+
+pub(crate) async fn init(
+    i2c: &SharedI2cBuses,
+    coils: CoilsParts,
+) -> Result<AdcsDevices, AdcsInitError> {
     let mut delay = embassy_time::Delay;
-    let magnetometer = MagMmc5983::new(i2c, &mut delay).await?;
+
+    // These devices share one physical bus. Each driver owns a separate
+    // mutex-backed handle, so transactions remain serialized.
+    let magnetometer = MagMmc5983::new(i2c.bus1(), &mut delay).await?;
+    let imu = ImuBmi088::new(i2c.bus1(), i2c.bus1(), &mut delay).await?;
+
+    // Two sensors share each physical bus. Every sensor receives its own
+    // mutex-backed device handle, while I2C2/I2C3 use blocking transactions
+    // through an async adapter.
+    let mut sun_sensors = SunSensorsVeml6030::new(
+        i2c.bus1(),
+        i2c.bus1(),
+        i2c.bus2(),
+        i2c.bus2(),
+        i2c.bus3(),
+        i2c.bus3(),
+    );
+    sun_sensors.init().await?;
+
+    let CoilsParts {
+        x_in1,
+        x_in2,
+        y_in1,
+        y_in2,
+        z_in1,
+        z_in2,
+        sleep,
+    } = coils;
+
+    let coils = CoilsDrv8833::new(
+        x_in1,
+        x_in2,
+        y_in1,
+        y_in2,
+        z_in1,
+        z_in2,
+        Some(sleep),
+        None::<UnusedInput>,
+        None::<UnusedInput>,
+    );
 
     Ok(AdcsDevices {
         magnetometer,
-        coils: DisabledCoils,
+        imu,
+        coils,
+        sun_sensors,
     })
-}
-
-/// Safe placeholder until the board BSP exposes the coil PWM and fault pins.
-///
-/// Idle mode can repeatedly apply zero output. Any non-zero request fails and
-/// stops ADCS instead of pretending that actuator output was applied.
-pub(crate) struct DisabledCoils;
-
-#[derive(Debug, defmt::Format)]
-pub(crate) struct CoilsUnavailable;
-
-impl Coils for DisabledCoils {
-    type Error = CoilsUnavailable;
-
-    async fn apply_pwm(&mut self, levels: Vector3<f32>) -> Result<(), Self::Error> {
-        if levels == Vector3::zeros() {
-            Ok(())
-        } else {
-            Err(CoilsUnavailable)
-        }
-    }
-
-    async fn get_current(&mut self) -> Result<Vector3<f32>, Self::Error> {
-        Err(CoilsUnavailable)
-    }
 }

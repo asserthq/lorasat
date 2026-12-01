@@ -11,7 +11,7 @@ use sat_core::{
     net::{Address, DatagramSocket, Endpoint, ReliableSession, SessionConnector},
     protocol::{Beacon, GroundCommand, GroundCommandResponse},
 };
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use sat_subsystems::cdh::{CdhConfig, CdhSystem, ControllerHandles, SubsystemMasterLink};
 use test_utils::host::net::{TcpSessionConnector, TcpSessionListener, UdpDatagramSocket};
 
@@ -53,8 +53,8 @@ async fn cdh_works_without_csp_stack() {
         subsystems,
         beacon_socket,
         ground_listener,
-        RamStorage::<300, 8>::new(),
-        RamStorage::<300, 8>::new(),
+        RamQueueStorage::<300, 8>::new(),
+        RamQueueStorage::<300, 8>::new(),
     );
     let cdh_task = tokio::spawn(async move { cdh.run().await });
 

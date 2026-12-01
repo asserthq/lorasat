@@ -23,7 +23,7 @@ use sat_core::{
     storage::{QueueErrorKind, QueueMetadata, QueueStorage},
 };
 use sat_csp::{RunnerBuilder, StackResources};
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use sat_subsystems::payload::{
     BeaconConfig, ClientRecordRejection, MAX_CLIENT_PAYLOAD_SIZE, MAX_CLIENT_RECORD_SIZE,
     PayloadCommand, PayloadEvent, PayloadSystem, client_record_codec,
@@ -35,19 +35,19 @@ type SentDatagrams = Rc<RefCell<Vec<Datagram>>>;
 type StoredRecords = Rc<RefCell<Vec<Vec<u8>>>>;
 
 struct TracingStorage<'a, const DEPTH: usize> {
-    inner: &'a mut RamStorage<MAX_CLIENT_RECORD_SIZE, DEPTH>,
+    inner: &'a mut RamQueueStorage<MAX_CLIENT_RECORD_SIZE, DEPTH>,
     accepted: StoredRecords,
 }
 
 impl<const DEPTH: usize> QueueStorage for TracingStorage<'_, DEPTH> {
-    type Error = <RamStorage<MAX_CLIENT_RECORD_SIZE, DEPTH> as QueueStorage>::Error;
+    type Error = <RamQueueStorage<MAX_CLIENT_RECORD_SIZE, DEPTH> as QueueStorage>::Error;
 
     fn max_entry_size(&self) -> Option<usize> {
         self.inner.max_entry_size()
     }
 
     fn error_kind(error: &Self::Error) -> QueueErrorKind {
-        RamStorage::<MAX_CLIENT_RECORD_SIZE, DEPTH>::error_kind(error)
+        RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, DEPTH>::error_kind(error)
     }
 
     async fn append(&mut self, entry: &[u8]) -> Result<(), Self::Error> {
@@ -253,7 +253,7 @@ async fn real_payload_executes_commands_and_confirms_them_over_csp_udp() {
         let mut payload = PayloadSystem::new(
             beacon_socket,
             client_socket,
-            RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
+            RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
             events.dyn_sender(),
             commands.dyn_receiver(),
             config,
@@ -307,7 +307,7 @@ async fn payload_asp_beacon_waits_ten_seconds_and_does_not_block_commands() {
         let mut payload = PayloadSystem::new(
             beacon_socket,
             client_socket,
-            RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
+            RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
             events.dyn_sender(),
             commands.dyn_receiver(),
             config,
@@ -379,7 +379,7 @@ async fn payload_stores_client_records_over_csp_udp_and_preserves_full_fifo() {
         let events = Channel::<NoopRawMutex, PayloadEvent, 1>::new();
         let broadcast = Endpoint::broadcast(BEACON_PORT);
         let config = BeaconConfig::new(Address::new_unicast(RX_NODE).unwrap(), broadcast);
-        let mut ram = RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new();
+        let mut ram = RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new();
         let accepted = StoredRecords::default();
         let storage = TracingStorage {
             inner: &mut ram,
@@ -411,7 +411,7 @@ async fn payload_stores_client_records_over_csp_udp_and_preserves_full_fifo() {
             (0..maximum_csp_payload).map(|byte| byte as u8).collect(),
         ];
         let record_overhead = client_record_codec::HEADER_SIZE + 4;
-        let pool_capacity = RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::CAPACITY_BYTES;
+        let pool_capacity = RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::CAPACITY_BYTES;
         let mut remaining = pool_capacity
             - contents
                 .iter()
@@ -580,7 +580,7 @@ async fn payload_discards_oversized_csp_datagram_and_stores_next_without_losing_
         let broadcast = Endpoint::broadcast(BEACON_PORT);
         let config = BeaconConfig::new(Address::new_unicast(RX_NODE).unwrap(), broadcast);
         assert_eq!(config.interval_seconds.get(), 10);
-        let mut ram = RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new();
+        let mut ram = RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new();
         let mut buffer = [0; MAX_CLIENT_RECORD_SIZE];
         let old_source = Endpoint::new(Address::new_unicast(3).unwrap(), CLIENT_DATA_PORT);
         let old_payload = [0, 255, 42];
@@ -709,7 +709,7 @@ async fn payload_pauses_client_reception_and_resumes_retained_csp_udp_fifo() {
             Endpoint::broadcast(BEACON_PORT),
         );
         assert_eq!(config.interval_seconds.get(), 10);
-        let mut ram = RamStorage::<MAX_CLIENT_RECORD_SIZE, 2>::new();
+        let mut ram = RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 2>::new();
         let accepted = StoredRecords::default();
         let storage = TracingStorage {
             inner: &mut ram,

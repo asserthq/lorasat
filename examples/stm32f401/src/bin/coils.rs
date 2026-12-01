@@ -12,7 +12,7 @@ use embassy_time::Timer;
 use nalgebra::Vector3;
 use panic_probe as _;
 use sat_core::adcs::Coils;
-use sat_drivers::coils::CoilsImpl;
+use sat_drivers::coils::CoilsDrv8833;
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
@@ -64,7 +64,7 @@ async fn main(_spawner: Spawner) {
     );
     let (z1, z2) = (channels_z.ch1, channels_z.ch2);
 
-    let mut coils = CoilsImpl::new(
+    let mut coils = CoilsDrv8833::new(
         x1,
         x2,
         y1,

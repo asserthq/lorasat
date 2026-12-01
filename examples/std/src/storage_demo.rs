@@ -49,7 +49,7 @@ mod tests {
     use super::*;
     use crate::csp_demo::{CspDatagramError, CspDatagramSocket};
     use sat_csp::{Runner, RunnerBuilder, StackResources};
-    use sat_drivers::storage::{RamStorage, StorageError};
+    use sat_drivers::storage::{RamQueueStorage, RamStorageError};
     use test_utils::host::UdpCspInterface;
     use tokio::time::timeout;
 
@@ -106,7 +106,7 @@ mod tests {
         let (mut sender, mut receiver, mut sender_runner, mut receiver_runner) =
             bind_pair(&sender_resources, &receiver_resources).await;
         run_pair(&mut sender_runner, &mut receiver_runner, async {
-            let mut storage = RamStorage::<32, 4>::new();
+            let mut storage = RamQueueStorage::<32, 4>::new();
             let mut buffer = [0; RECEIVE_BUFFER_SIZE];
             let packets: [&[u8]; 3] = [b"first\0\xff", b"", b"second packet"];
             for packet in packets {
@@ -140,7 +140,7 @@ mod tests {
         let (mut sender, mut receiver, mut sender_runner, mut receiver_runner) =
             bind_pair(&sender_resources, &receiver_resources).await;
         run_pair(&mut sender_runner, &mut receiver_runner, async {
-            let mut storage = RamStorage::<8, 1>::new();
+            let mut storage = RamQueueStorage::<8, 1>::new();
             let mut buffer = [0; RECEIVE_BUFFER_SIZE];
             sender
                 .send_to(RECEIVER_ENDPOINT, b"retained")
@@ -156,7 +156,7 @@ mod tests {
                     .unwrap();
                 assert!(matches!(
                     receive_and_store(&mut receiver, &mut storage, &mut buffer).await,
-                    Err(ReceiveStoreError::Storage(StorageError::Full))
+                    Err(ReceiveStoreError::Storage(RamStorageError::Full))
                 ));
                 assert_eq!(storage.len(), 1);
                 let metadata = storage.peek(&mut buffer).await.unwrap().unwrap();
@@ -180,7 +180,7 @@ mod tests {
         let (mut sender, mut receiver, mut sender_runner, mut receiver_runner) =
             bind_pair(&sender_resources, &receiver_resources).await;
         run_pair(&mut sender_runner, &mut receiver_runner, async {
-            let mut storage = RamStorage::<32, 2>::new();
+            let mut storage = RamQueueStorage::<32, 2>::new();
             let mut buffer = [0; RECEIVE_BUFFER_SIZE];
             sender
                 .send_to(RECEIVER_ENDPOINT, &[0xff; 33])
@@ -188,7 +188,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 receive_and_store(&mut receiver, &mut storage, &mut buffer).await,
-                Err(ReceiveStoreError::Storage(StorageError::EntryTooLong {
+                Err(ReceiveStoreError::Storage(RamStorageError::EntryTooLong {
                     length: 33,
                     maximum: 32,
                 }))
@@ -211,7 +211,7 @@ mod tests {
         let (mut sender, mut receiver, mut sender_runner, mut receiver_runner) =
             bind_pair(&sender_resources, &receiver_resources).await;
         run_pair(&mut sender_runner, &mut receiver_runner, async {
-            let mut storage = RamStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
+            let mut storage = RamQueueStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
             let payload = [0xff; ENTRY_SIZE];
             sender.send_to(RECEIVER_ENDPOINT, &payload).await.unwrap();
             let mut small = [0xa5; 4];
@@ -269,7 +269,7 @@ mod tests {
                 .await
                 .unwrap();
             sender.send_to(RECEIVER_ENDPOINT, b"ours").await.unwrap();
-            let mut storage = RamStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
+            let mut storage = RamQueueStorage::<ENTRY_SIZE, QUEUE_DEPTH>::new();
             let mut buffer = [0; RECEIVE_BUFFER_SIZE];
             let metadata = receive_and_store(&mut receiver, &mut storage, &mut buffer)
                 .await

@@ -8,7 +8,7 @@ use examples_std::{
 };
 use sat_core::net::{Address, Endpoint};
 use sat_csp::{RunnerBuilder, StackResources};
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use sat_subsystems::payload::{
     BeaconConfig, MAX_CLIENT_PAYLOAD_SIZE, MAX_CLIENT_RECORD_SIZE, PayloadCommand, PayloadEvent,
     PayloadSystem,
@@ -47,7 +47,7 @@ async fn main() -> io::Result<()> {
     let mut payload = PayloadSystem::new(
         beacon_socket,
         client_socket,
-        RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
+        RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::new(),
         events.dyn_sender(),
         commands.dyn_receiver(),
         config,
@@ -56,7 +56,7 @@ async fn main() -> io::Result<()> {
     println!("rx: ASP broadcast beacons on CSP port {BEACON_PORT}, first after 10 s");
     println!(
         "rx: client data on CSP port {CLIENT_DATA_PORT}: max payload {MAX_CLIENT_PAYLOAD_SIZE} bytes, max record {MAX_CLIENT_RECORD_SIZE} bytes, RAM FIFO blocks=16, byte capacity={} (no overwrite); record count depends on length (4-byte overhead per record)",
-        RamStorage::<MAX_CLIENT_RECORD_SIZE, 16>::CAPACITY_BYTES,
+        RamQueueStorage::<MAX_CLIENT_RECORD_SIZE, 16>::CAPACITY_BYTES,
     );
     println!("rx: confirmations are sent only after PayloadSystem returns Pong");
     io::stdout().flush()?;

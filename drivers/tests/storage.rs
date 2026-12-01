@@ -4,8 +4,14 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use sat_core::storage::{Key, MapStorage, QueueStorage};
-use sat_drivers::storage::{RamKeyValueStorage, RamStorage, StorageError};
+use sat_core::storage::{MapStorage, QueueStorage};
+use sat_drivers::storage::{RamMapStorage, RamQueueStorage, RamStorageError};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfigKey {
+    Main,
+    Backup,
+}
 
 fn run_ready<FutureType: Future>(future: FutureType) -> FutureType::Output {
     let mut future = pin!(future);
@@ -19,7 +25,7 @@ fn run_ready<FutureType: Future>(future: FutureType) -> FutureType::Output {
 
 #[test]
 fn ram_storage_peeks_without_removing() {
-    let mut storage = RamStorage::<8, 2>::new();
+    let mut storage = RamQueueStorage::<8, 2>::new();
     run_ready(storage.append(b"first")).unwrap();
     run_ready(storage.append(b"second")).unwrap();
 
@@ -35,22 +41,25 @@ fn ram_storage_peeks_without_removing() {
 
 #[test]
 fn ram_storage_rejects_truncation_and_overflow() {
-    let mut storage = RamStorage::<4, 1>::new();
+    let mut storage = RamQueueStorage::<4, 1>::new();
     assert_eq!(
         run_ready(storage.append(b"large")),
-        Err(StorageError::EntryTooLong {
+        Err(RamStorageError::EntryTooLong {
             length: 5,
             maximum: 4,
         })
     );
 
     run_ready(storage.append(b"data")).unwrap();
-    assert_eq!(run_ready(storage.append(b"next")), Err(StorageError::Full));
+    assert_eq!(
+        run_ready(storage.append(b"next")),
+        Err(RamStorageError::Full)
+    );
 
     let mut small = [0_u8; 2];
     assert_eq!(
         run_ready(storage.peek(&mut small)),
-        Err(StorageError::BufferTooSmall {
+        Err(RamStorageError::BufferTooSmall {
             length: 2,
             required: 4,
         })
@@ -59,16 +68,33 @@ fn ram_storage_rejects_truncation_and_overflow() {
 }
 
 #[test]
-fn ram_key_value_storage_replaces_values() {
-    let mut storage = RamKeyValueStorage::<8, 2>::new();
-    let key = Key(7);
-    run_ready(storage.store(key, b"old")).unwrap();
-    run_ready(storage.store(key, b"new")).unwrap();
+fn ram_map_storage_replaces_values() {
+    let mut storage = RamMapStorage::<ConfigKey, 8, 2>::new();
+    let key = ConfigKey::Main;
+    run_ready(storage.store(&key, b"old")).unwrap();
+    run_ready(storage.store(&key, b"new")).unwrap();
 
     let mut buffer = [0_u8; 8];
-    let length = run_ready(storage.load(key, &mut buffer)).unwrap().unwrap();
+    let length = run_ready(storage.load(&key, &mut buffer)).unwrap().unwrap();
     assert_eq!(&buffer[..length], b"new");
 
-    assert!(run_ready(storage.remove(key)).unwrap());
-    assert_eq!(run_ready(storage.load(key, &mut buffer)).unwrap(), None);
+    assert!(run_ready(storage.remove(&key)).unwrap());
+    assert_eq!(run_ready(storage.load(&key, &mut buffer)).unwrap(), None);
+}
+
+#[test]
+fn full_ram_map_replaces_existing_key_but_rejects_new_key() {
+    let mut storage = RamMapStorage::<ConfigKey, 8, 1>::new();
+    run_ready(storage.store(&ConfigKey::Main, b"old")).unwrap();
+    run_ready(storage.store(&ConfigKey::Main, b"new")).unwrap();
+    assert_eq!(
+        run_ready(storage.store(&ConfigKey::Backup, b"other")),
+        Err(RamStorageError::Full)
+    );
+
+    let mut buffer = [0; 8];
+    let length = run_ready(storage.load(&ConfigKey::Main, &mut buffer))
+        .unwrap()
+        .unwrap();
+    assert_eq!(&buffer[..length], b"new");
 }

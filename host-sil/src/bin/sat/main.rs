@@ -7,7 +7,7 @@ use host_sil::{
     rdp_clock,
 };
 use network::{CspRdpResources, CspStack, CspStackResources};
-use sat_drivers::storage::RamStorage;
+use sat_drivers::storage::RamQueueStorage;
 use sat_subsystems::cdh::{CdhConfig, CdhSystem};
 
 const STORAGE_ENTRY_SIZE: usize = 300;
@@ -36,8 +36,8 @@ async fn main() {
         subsystems,
         beacon_socket,
         command_listener,
-        RamStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
-        RamStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
+        RamQueueStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
+        RamQueueStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
     );
 
     tokio::select! {

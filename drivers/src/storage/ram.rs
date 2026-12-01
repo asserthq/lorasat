@@ -1,7 +1,15 @@
-use heapless::Vec;
-use sat_core::storage::{Key, MapStorage, QueueErrorKind, QueueMetadata, QueueStorage};
+use core::fmt::Debug;
 
-use super::StorageError;
+use heapless::{LinearMap, Vec};
+use sat_core::storage::{MapStorage, QueueErrorKind, QueueMetadata, QueueStorage};
+
+#[derive(Clone, Debug, Eq, PartialEq, defmt::Format)]
+pub enum RamStorageError {
+    Full,
+    EntryTooLong { length: usize, maximum: usize },
+    BufferTooSmall { length: usize, required: usize },
+    CorruptEntry,
+}
 
 const LENGTH_SIZE: usize = core::mem::size_of::<u32>();
 
@@ -27,14 +35,14 @@ pub struct RamStorageStats {
     pub records: usize,
 }
 
-pub struct RamStorage<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> {
+pub struct RamQueueStorage<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> {
     blocks: [RamBlock<ENTRY_SIZE>; BLOCK_COUNT],
     head: usize,
     used: usize,
     records: usize,
 }
 
-impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> RamStorage<ENTRY_SIZE, BLOCK_COUNT> {
+impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> RamQueueStorage<ENTRY_SIZE, BLOCK_COUNT> {
     const BLOCK_SIZE: usize = ENTRY_SIZE + LENGTH_SIZE;
     pub const CAPACITY_BYTES: usize = Self::BLOCK_SIZE * BLOCK_COUNT;
 
@@ -119,26 +127,26 @@ impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> RamStorage<ENTRY_SIZE, B
         }
     }
 
-    fn front_length(&self) -> Result<Option<usize>, StorageError> {
+    fn front_length(&self) -> Result<Option<usize>, RamStorageError> {
         if self.is_empty() {
             return Ok(None);
         }
         if self.used < LENGTH_SIZE {
-            return Err(StorageError::CorruptEntry);
+            return Err(RamStorageError::CorruptEntry);
         }
         let mut header = [0; LENGTH_SIZE];
         self.read_at(self.head, &mut header);
-        let length =
-            usize::try_from(u32::from_le_bytes(header)).map_err(|_| StorageError::CorruptEntry)?;
+        let length = usize::try_from(u32::from_le_bytes(header))
+            .map_err(|_| RamStorageError::CorruptEntry)?;
         if length > ENTRY_SIZE || length > self.used - LENGTH_SIZE {
-            return Err(StorageError::CorruptEntry);
+            return Err(RamStorageError::CorruptEntry);
         }
         Ok(Some(length))
     }
 }
 
 impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> Default
-    for RamStorage<ENTRY_SIZE, BLOCK_COUNT>
+    for RamQueueStorage<ENTRY_SIZE, BLOCK_COUNT>
 {
     fn default() -> Self {
         Self::new()
@@ -146,9 +154,9 @@ impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> Default
 }
 
 impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> QueueStorage
-    for RamStorage<ENTRY_SIZE, BLOCK_COUNT>
+    for RamQueueStorage<ENTRY_SIZE, BLOCK_COUNT>
 {
-    type Error = StorageError;
+    type Error = RamStorageError;
 
     fn max_entry_size(&self) -> Option<usize> {
         Some(ENTRY_SIZE)
@@ -156,25 +164,23 @@ impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> QueueStorage
 
     fn error_kind(error: &Self::Error) -> QueueErrorKind {
         match error {
-            StorageError::Full => QueueErrorKind::Full,
-            StorageError::EntryTooLong { .. } => QueueErrorKind::EntryTooLong,
-            StorageError::BufferTooSmall { .. } => QueueErrorKind::BufferTooSmall,
-            StorageError::CorruptEntry => QueueErrorKind::CorruptEntry,
-            StorageError::Flash(_) => QueueErrorKind::Media,
-            StorageError::InvalidRegion => QueueErrorKind::Other,
+            RamStorageError::Full => QueueErrorKind::Full,
+            RamStorageError::EntryTooLong { .. } => QueueErrorKind::EntryTooLong,
+            RamStorageError::BufferTooSmall { .. } => QueueErrorKind::BufferTooSmall,
+            RamStorageError::CorruptEntry => QueueErrorKind::CorruptEntry,
         }
     }
 
     async fn append(&mut self, entry: &[u8]) -> Result<(), Self::Error> {
         if entry.len() > ENTRY_SIZE {
-            return Err(StorageError::EntryTooLong {
+            return Err(RamStorageError::EntryTooLong {
                 length: entry.len(),
                 maximum: ENTRY_SIZE,
             });
         }
         let required = LENGTH_SIZE + entry.len();
         if required > Self::CAPACITY_BYTES - self.used {
-            return Err(StorageError::Full);
+            return Err(RamStorageError::Full);
         }
 
         let tail = Self::advance(self.head, self.used);
@@ -190,7 +196,7 @@ impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> QueueStorage
             return Ok(None);
         };
         if buffer.len() < length {
-            return Err(StorageError::BufferTooSmall {
+            return Err(RamStorageError::BufferTooSmall {
                 length: buffer.len(),
                 required: length,
             });
@@ -221,70 +227,53 @@ impl<const ENTRY_SIZE: usize, const BLOCK_COUNT: usize> QueueStorage
     }
 }
 
-struct ConfigValue<const VALUE_SIZE: usize> {
-    key: Key,
-    value: Vec<u8, VALUE_SIZE>,
+pub struct RamMapStorage<K, const VALUE_SIZE: usize, const KEYS: usize> {
+    entries: LinearMap<K, Vec<u8, VALUE_SIZE>, KEYS>,
 }
 
-pub struct RamKeyValueStorage<const VALUE_SIZE: usize, const KEYS: usize> {
-    entries: [Option<ConfigValue<VALUE_SIZE>>; KEYS],
-}
-
-impl<const VALUE_SIZE: usize, const KEYS: usize> RamKeyValueStorage<VALUE_SIZE, KEYS> {
+impl<K, const VALUE_SIZE: usize, const KEYS: usize> RamMapStorage<K, VALUE_SIZE, KEYS> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { None }; KEYS],
+            entries: LinearMap::new(),
         }
-    }
-
-    fn find(&self, key: Key) -> Option<usize> {
-        self.entries
-            .iter()
-            .position(|entry| entry.as_ref().is_some_and(|entry| entry.key == key))
     }
 }
 
-impl<const VALUE_SIZE: usize, const KEYS: usize> Default for RamKeyValueStorage<VALUE_SIZE, KEYS> {
+impl<K, const VALUE_SIZE: usize, const KEYS: usize> Default for RamMapStorage<K, VALUE_SIZE, KEYS> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const VALUE_SIZE: usize, const KEYS: usize> MapStorage
-    for RamKeyValueStorage<VALUE_SIZE, KEYS>
+impl<K, const VALUE_SIZE: usize, const KEYS: usize> MapStorage
+    for RamMapStorage<K, VALUE_SIZE, KEYS>
+where
+    K: Clone + Debug + Eq,
 {
-    type Error = StorageError;
+    type Key = K;
+    type Error = RamStorageError;
 
-    async fn store(&mut self, key: Key, value: &[u8]) -> Result<(), Self::Error> {
-        let value = Vec::from_slice(value).map_err(|_| StorageError::EntryTooLong {
+    async fn store(&mut self, key: &Self::Key, value: &[u8]) -> Result<(), Self::Error> {
+        let value = Vec::from_slice(value).map_err(|_| RamStorageError::EntryTooLong {
             length: value.len(),
             maximum: VALUE_SIZE,
         })?;
-
-        if let Some(index) = self.find(key) {
-            self.entries[index] = Some(ConfigValue { key, value });
-            return Ok(());
-        }
-
-        let index = self
-            .entries
-            .iter()
-            .position(Option::is_none)
-            .ok_or(StorageError::Full)?;
-        self.entries[index] = Some(ConfigValue { key, value });
-        Ok(())
+        self.entries
+            .insert(key.clone(), value)
+            .map(|_| ())
+            .map_err(|_| RamStorageError::Full)
     }
 
-    async fn load(&mut self, key: Key, buffer: &mut [u8]) -> Result<Option<usize>, Self::Error> {
-        let Some(index) = self.find(key) else {
+    async fn load(
+        &mut self,
+        key: &Self::Key,
+        buffer: &mut [u8],
+    ) -> Result<Option<usize>, Self::Error> {
+        let Some(value) = self.entries.get(key) else {
             return Ok(None);
         };
-        let value = &self.entries[index]
-            .as_ref()
-            .expect("located configuration entry must exist")
-            .value;
         if buffer.len() < value.len() {
-            return Err(StorageError::BufferTooSmall {
+            return Err(RamStorageError::BufferTooSmall {
                 length: buffer.len(),
                 required: value.len(),
             });
@@ -294,11 +283,7 @@ impl<const VALUE_SIZE: usize, const KEYS: usize> MapStorage
         Ok(Some(value.len()))
     }
 
-    async fn remove(&mut self, key: Key) -> Result<bool, Self::Error> {
-        let Some(index) = self.find(key) else {
-            return Ok(false);
-        };
-        self.entries[index] = None;
-        Ok(true)
+    async fn remove(&mut self, key: &Self::Key) -> Result<bool, Self::Error> {
+        Ok(self.entries.remove(key).is_some())
     }
 }

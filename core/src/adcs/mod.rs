@@ -5,7 +5,7 @@ pub mod event;
 pub mod imu;
 pub mod mag;
 pub mod mode;
-pub mod sun_sensor;
+pub mod sun_sensors;
 
 pub use bdot::BdotAlgorithm;
 pub use coils::Coils;
@@ -14,4 +14,4 @@ pub use event::AdcsEvent;
 pub use imu::{Imu, ImuSample};
 pub use mag::Mag;
 pub use mode::AdcsMode;
-pub use sun_sensor::SunSensor;
+pub use sun_sensors::{BodyIlluminance, SunSensors};

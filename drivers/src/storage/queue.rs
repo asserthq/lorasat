@@ -1,58 +1,15 @@
 use core::ops::Range;
 
-use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
+use embedded_storage_async::nor_flash::{MultiwriteNorFlash, NorFlash};
 use sat_core::storage::{QueueErrorKind, QueueMetadata, QueueStorage};
 use sequential_storage::{
-    cache::Cache,
-    queue::{QueueConfig, QueueConfigError, QueueStorage as SequentialQueueStorage},
+    cache::{Cache, Uncached},
+    queue::{QueueConfig, QueueConfigError, QueueStorage as NativeQueue},
 };
 
-use super::sequential::UncachedStorage;
+type UncachedQueue = Cache<Uncached, Uncached, Uncached>;
 
-pub struct BorrowedNorFlash<'a, F: NorFlash>(&'a mut F);
-
-impl<'a, F: NorFlash> BorrowedNorFlash<'a, F> {
-    pub fn new(flash: &'a mut F) -> Self {
-        Self(flash)
-    }
-
-    pub fn into_inner(self) -> &'a mut F {
-        self.0
-    }
-}
-
-impl<F: NorFlash> ErrorType for BorrowedNorFlash<'_, F> {
-    type Error = F::Error;
-}
-
-impl<F: NorFlash> ReadNorFlash for BorrowedNorFlash<'_, F> {
-    const READ_SIZE: usize = F::READ_SIZE;
-
-    async fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), Self::Error> {
-        self.0.read(offset, bytes).await
-    }
-
-    fn capacity(&self) -> usize {
-        self.0.capacity()
-    }
-}
-
-impl<F: NorFlash> NorFlash for BorrowedNorFlash<'_, F> {
-    const WRITE_SIZE: usize = F::WRITE_SIZE;
-    const ERASE_SIZE: usize = F::ERASE_SIZE;
-
-    async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.0.write(offset, bytes).await
-    }
-
-    async fn erase(&mut self, from: u32, to: u32) -> Result<(), Self::Error> {
-        self.0.erase(from, to).await
-    }
-}
-
-impl<F: MultiwriteNorFlash> MultiwriteNorFlash for BorrowedNorFlash<'_, F> {}
-
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum SequentialQueueConfigError {
     OutOfBounds,
     Queue(QueueConfigError),
@@ -80,45 +37,57 @@ impl<E> SequentialQueueError<E> {
 }
 
 pub struct SequentialQueue<F: NorFlash, const BUFFER_SIZE: usize> {
-    queue: SequentialQueueStorage<F, UncachedStorage>,
+    inner: NativeQueue<F, UncachedQueue>,
     scratch: [u8; BUFFER_SIZE],
 }
 
 impl<F: NorFlash, const BUFFER_SIZE: usize> SequentialQueue<F, BUFFER_SIZE> {
-    pub fn new(flash: F, range: Range<u32>) -> Result<Self, SequentialQueueConfigError> {
-        if range.start >= range.end || u64::from(range.end) > flash.capacity() as u64 {
-            return Err(SequentialQueueConfigError::OutOfBounds);
-        }
+    pub fn open(flash: F, range: Range<u32>) -> Result<Self, SequentialQueueConfigError> {
+        validate_range(&flash, &range)?;
         let config = QueueConfig::<F>::try_new(range).map_err(SequentialQueueConfigError::Queue)?;
-        Ok(Self::from_queue(SequentialQueueStorage::new(
+        Ok(Self::from_inner(NativeQueue::new(
             flash,
             config,
             Cache::new_uncached(),
         )))
     }
 
-    pub(crate) fn from_queue(queue: SequentialQueueStorage<F, UncachedStorage>) -> Self {
+    pub fn from_inner(inner: NativeQueue<F, UncachedQueue>) -> Self {
         Self {
-            queue,
+            inner,
             scratch: [0; BUFFER_SIZE],
         }
+    }
+
+    pub fn into_inner(self) -> F {
+        self.inner.destroy().0
     }
 
     fn entry_limit() -> usize {
         let word = F::READ_SIZE.max(F::WRITE_SIZE);
         let buffer_limit = BUFFER_SIZE / word * word;
-        let page_limit =
-            F::ERASE_SIZE
-                .saturating_sub(2 * word)
-                .saturating_sub(
-                    SequentialQueueStorage::<F, UncachedStorage>::item_overhead_size() as usize,
-                );
+        let page_limit = F::ERASE_SIZE
+            .saturating_sub(2 * word)
+            .saturating_sub(NativeQueue::<F, UncachedQueue>::item_overhead_size() as usize);
         buffer_limit.min(page_limit).min(u16::MAX as usize)
     }
+}
 
-    pub fn into_inner(self) -> F {
-        self.queue.destroy().0
+pub fn open_queue<F: NorFlash, const BUFFER_SIZE: usize>(
+    flash: F,
+    range: Range<u32>,
+) -> Result<SequentialQueue<F, BUFFER_SIZE>, SequentialQueueConfigError> {
+    SequentialQueue::open(flash, range)
+}
+
+fn validate_range<F: NorFlash>(
+    flash: &F,
+    range: &Range<u32>,
+) -> Result<(), SequentialQueueConfigError> {
+    if range.start >= range.end || u64::from(range.end) > flash.capacity() as u64 {
+        return Err(SequentialQueueConfigError::OutOfBounds);
     }
+    Ok(())
 }
 
 impl<F: MultiwriteNorFlash, const BUFFER_SIZE: usize> QueueStorage
@@ -154,7 +123,7 @@ impl<F: MultiwriteNorFlash, const BUFFER_SIZE: usize> QueueStorage
                 maximum,
             });
         }
-        self.queue
+        self.inner
             .push(entry, false)
             .await
             .map_err(|error| SequentialQueueError::from_backend(error, BUFFER_SIZE))
@@ -162,13 +131,14 @@ impl<F: MultiwriteNorFlash, const BUFFER_SIZE: usize> QueueStorage
 
     async fn peek(&mut self, buffer: &mut [u8]) -> Result<Option<QueueMetadata>, Self::Error> {
         let Some(entry) = self
-            .queue
+            .inner
             .peek(&mut self.scratch)
             .await
             .map_err(|error| SequentialQueueError::from_backend(error, BUFFER_SIZE))?
         else {
             return Ok(None);
         };
+
         if buffer.len() < entry.len() {
             return Err(SequentialQueueError::BufferTooSmall {
                 length: buffer.len(),
@@ -180,7 +150,7 @@ impl<F: MultiwriteNorFlash, const BUFFER_SIZE: usize> QueueStorage
     }
 
     async fn pop(&mut self) -> Result<bool, Self::Error> {
-        self.queue
+        self.inner
             .pop(&mut self.scratch)
             .await
             .map(|entry| entry.is_some())
@@ -188,7 +158,7 @@ impl<F: MultiwriteNorFlash, const BUFFER_SIZE: usize> QueueStorage
     }
 
     async fn clear(&mut self) -> Result<(), Self::Error> {
-        self.queue
+        self.inner
             .erase_all()
             .await
             .map_err(|error| SequentialQueueError::from_backend(error, BUFFER_SIZE))

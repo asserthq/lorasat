@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::RawMutex, mutex::Mutex};
 use sat_core::storage::{QueueErrorKind, QueueMetadata, QueueStorage};
 
-use super::{RamStorage, RamStorageStats};
+use super::{RamQueueStorage, RamStorageStats};
 
 pub struct SharedQueue<M: RawMutex, Q> {
     queue: Mutex<M, Q>,
@@ -58,7 +58,7 @@ impl<M: RawMutex, Q: QueueStorage> QueueStorage for SharedQueueHandle<'_, M, Q> 
 }
 
 impl<M: RawMutex, const ENTRY_SIZE: usize, const BLOCK_COUNT: usize>
-    SharedQueueHandle<'_, M, RamStorage<ENTRY_SIZE, BLOCK_COUNT>>
+    SharedQueueHandle<'_, M, RamQueueStorage<ENTRY_SIZE, BLOCK_COUNT>>
 {
     pub async fn stats(&self) -> RamStorageStats {
         self.queue.lock().await.stats()

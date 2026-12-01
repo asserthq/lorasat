@@ -1,5 +1,5 @@
-#[derive(Debug)]
-pub enum CoilsError {
+#[derive(Debug, PartialEq, defmt::Format)]
+pub enum Drv8833Error {
     LevelOutOfRange,
-    SetPwmOnCoil(u8),
+    SetPwm(u8),
 }
