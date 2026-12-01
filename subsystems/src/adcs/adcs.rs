@@ -48,7 +48,7 @@ pub struct AdcsSystem<'a, M: Mag, A: Coils, I: Imu, D: Delay> {
 }
 
 // Реализуем методы для работы подсистемы СОС.
-impl<'a, M: Mag, A: Coils, D: Delay> AdcsSystem<'a, M, A, D> {
+impl<'a, M: Mag, A: Coils, I: Imu, D: Delay> AdcsSystem<'a, M, A, I, D> {
     // Создаёт экземпляр СОС и принимает необходимые аппаратные компоненты.
     pub fn new(mag: M, imu: I, coils: A, delay: D, handle: AdcsHandle<'a>) -> Self {
         Self {
@@ -67,24 +67,58 @@ impl<'a, M: Mag, A: Coils, D: Delay> AdcsSystem<'a, M, A, D> {
     // Метод асинхронный, поэтому операции ввода-вывода могут ожидать завершения
     // без обязательной блокировки всего асинхронного исполнителя.
     pub async fn run(&mut self) -> Result<(), AdcsError> {
+        let result = self.run_loop().await;
+
+        // Сбросить режим, предыдущие измерения и историю B-dot.
+        self.reset();
+
+        self.coils
+            .disable()
+            .map_err(|_| AdcsError::CoilsStopError)?;
+
+        result
+    }
+
+    pub async fn run_loop(&mut self) -> Result<(), AdcsError> {
         loop {
-            self.read_sensors().await;
-            self.apply_control().await?;
             self.handle_commands().await;
+
+            let idle = self.state.mode == AdcsMode::Idle;
+            if idle {
+                self.coils
+                    .disable()
+                    .map_err(|_| AdcsError::CoilsStopError)?;
+            }
+
+            self.read_mag().await?; // Магнитометр
+
+            match self.imu.read_sample().await {
+                Ok(sample) => {
+                    let [x, y, z] = sample.angular_velocity_rad_s;
+                    info!("Gyro [rad/s]: x={} y={} z={}", x, y, z);
+                }
+                Err(_) => info!("IMU read failed"),
+            }
+
+            self.apply_control().await?;
             self.delay.delay(Duration::from_millis(200)).await;
         }
     }
 
     // Читает магнитное поле и сохраняет результат в состоянии СОС.
-    async fn read_sensors(&mut self) {
-        let b = self.mag.read().await.unwrap();
+    async fn read_mag(&mut self) -> Result<(), AdcsError> {
+        let b = self.mag.read().await.map_err(|_| AdcsError::MagReadError)?;
         let now = Instant::now();
+
         self.dt = self
             .prev_measurement_time
             .map(|prev| (now - prev).as_micros());
         self.prev_measurement_time = Some(now);
         self.state.outer_b = b;
-        self.handle.event_tx.send(AdcsEvent::MeasuredB(b)).await;
+
+        let _ = self.handle.event_tx.try_send(AdcsEvent::MeasuredB(b));
+
+        Ok(())
     }
 
     // Рассчитывает и применяет управление в зависимости от режима СОС.

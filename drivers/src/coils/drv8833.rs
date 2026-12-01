@@ -22,6 +22,7 @@ where
 {
     drv_xy: PwmSplitDriverType<XIn1, XIn2, YIn1, YIn2, Sleep, Fault1>,
     drv_z: PwmSplitDriverType<ZIn1, ZIn2, UnusedPwm, UnusedPwm, Sleep, Fault2>,
+    sleep: Option<Sleep>,
 }
 
 impl<XIn1, XIn2, YIn1, YIn2, ZIn1, ZIn2, Sleep, Fault1, Fault2>
@@ -48,9 +49,13 @@ where
         fault1: Option<Fault1>,
         fault2: Option<Fault2>,
     ) -> Self {
-        let drv_xy = MotorDriver::new_pwm_split(ch_x1, ch_x2, ch_y1, ch_y2, sleep, fault1);
+        let drv_xy = MotorDriver::new_pwm_split(ch_x1, ch_x2, ch_y1, ch_y2, None, fault1);
         let drv_z = MotorDriver::new_pwm_split(ch_z1, ch_z2, UnusedPwm, UnusedPwm, None, fault2);
-        Self { drv_xy, drv_z }
+        Self {
+            drv_xy,
+            drv_z,
+            sleep,
+        }
     }
 
     fn level_to_percent(level: f32) -> u8 {
@@ -120,6 +125,14 @@ where
 
     async fn get_current(&mut self) -> Result<Vector3<f32>, Self::Error> {
         todo!()
+    }
+
+    fn disable(&mut self) -> Result<(), Self::Error> {
+        self.sleep
+            .as_mut()
+            .ok_or(Drv8833Error::SleepPinMissing)?
+            .set_low()
+            .map_err(|_| Drv8833Error::SleepPinWrite)
     }
 }
 

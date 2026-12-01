@@ -56,6 +56,8 @@ pub(crate) fn init(hw: CoilsHardware) -> CoilsParts {
         sleep,
     } = hw;
 
+    let sleep = Output::new(sleep, Level::Low, Speed::Low);
+
     let pwm_yz = SimplePwm::new(
         tim3,
         Some(PwmPin::new(y_in1, OutputType::PushPull)),
@@ -92,8 +94,6 @@ pub(crate) fn init(hw: CoilsHardware) -> CoilsParts {
     yz.ch4.enable();
     x.ch3.enable();
     x.ch4.enable();
-
-    let sleep = Output::new(sleep, Level::High, Speed::Low);
 
     CoilsParts {
         x_in1: x.ch3,

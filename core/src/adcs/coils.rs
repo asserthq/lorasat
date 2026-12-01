@@ -8,4 +8,6 @@ pub trait Coils {
 
     // Измерение тока
     async fn get_current(&mut self) -> Result<Vector3<f32>, Self::Error>;
+
+    fn disable(&mut self) -> Result<(), Self::Error>;
 }

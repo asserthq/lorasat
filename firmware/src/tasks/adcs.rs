@@ -12,10 +12,11 @@ use crate::devices::adcs::{BoardCoils, Magnetometer};
 #[embassy_executor::task]
 pub(crate) async fn run(
     magnetometer: Magnetometer,
+    imu: Imu,
     coils: BoardCoils,
     handle: WorkerHandle<'static, AdcsCommand, AdcsEvent>,
 ) {
-    let mut system = AdcsSystem::new(magnetometer, coils, EmbassyDelay, handle);
+    let mut system = AdcsSystem::new(magnetometer, imu, coils, EmbassyDelay, handle);
 
     match system.run().await {
         Ok(()) => panic!("ADCS task returned unexpectedly"),
