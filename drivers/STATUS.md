@@ -109,18 +109,56 @@ reopen/wrap, изоляцию clear, generic API поверх AsyncW25Q64/mock S
 
 `src/storage/ram.rs`:
 
-- `RamStorage<ENTRY_SIZE, DEPTH>` реализует `sat_core::storage::Storage`, сообщает
-  лимит `Some(ENTRY_SIZE)` и категории ошибок; FIFO-контракт общий с Flash-адаптером;
-- `RamKeyValueStorage<VALUE_SIZE, KEYS>` реализует `KeyValueStorage`;
-- используется в subsystem tests и до подключения flash; RAM не переживает restart.
+- `RamQueueStorage<ENTRY_SIZE, BLOCK_COUNT>` реализует `sat_core::storage::QueueStorage`:
+  единая кольцевая FIFO переменных записей, без отдельного RAM-backend.
+- После объединения с master очередь называется `RamQueueStorage`, а не `RamStorage`.
+  `ENTRY_SIZE` ограничивает размер одной записи. Второй параметр задаёт число блоков
+  выделения памяти, а не жёсткое количество записей.
+- Пул содержит `BLOCK_COUNT * (ENTRY_SIZE + 4)` байт; размер доступен через
+  `RamQueueStorage::CAPACITY_BYTES`. Каждая запись занимает фактическую длину плюс 4 байта.
+  Запись и её заголовок могут пересекать границы блоков и конец кольца.
+- В пустом пуле помещается `BLOCK_COUNT` записей максимальной длины; коротких может
+  быть больше. Например, `RamQueueStorage<256, 16>` имеет пул 4160 байт и вмещает
+  61 запись длиной 64 байта либо 16 записей длиной 256 байт.
+- `append` возвращает `Full` без перезаписи, когда очередная запись не помещается.
+  `peek` копирует старейшую запись без удаления, `pop` освобождает её байты.
+- `stats()` возвращает `RamStorageStats`: размер пула, занятые/свободные байты
+  (с учётом заголовков) и количество записей. Пул не включает фиксированные поля
+  самого объекта, mutex и внешние буферы; это не автоматическое занятие всей RAM.
+- `SharedQueue<M, Q>` оборачивает существующий `QueueStorage` в async-mutex и выдаёт
+  два handles. Для `RamQueueStorage` доступен `stats().await`. Блокировка отпускается
+  после каждой операции: сеть должна отправлять скопированную запись вне mutex.
+  Удаляющий потребитель один; никто другой не должен делать `pop/clear` между
+  его `peek` и последующим `pop`. Типы сами эти роли не ограничивают.
+- `RamMapStorage<K, VALUE_SIZE, KEYS>` использует generic-ключ `K` и реализует
+  актуальный `MapStorage` с associated type `Key` и передачей ключа по ссылке.
+- RAM не переживает restart. `clear` логически освобождает записи, но не затирает
+  гарантированно их прежние байты.
+
+Проверки выше относятся к прежним ревизиям. После объединения с master `697ab7f`
+ошибки конструктора `src/flash/w25q.rs` исправлены upstream. Без временного harness
+прошла команда `cargo test -p sat-core -p sat-csp -p sat-drivers -p sat-subsystems
+--no-default-features --features log --locked --offline`, включая RAM FIFO,
+SharedQueue, storage-контракты и 69 Payload-тестов. `cargo check` этих четырёх
+пакетов с default features для `thumbv7em-none-eabihf` также прошёл.
+
+`cargo check -p host-sil --bin asp --locked --offline` проходит, но обычная сборка
+ASP/GS на Windows не линкуется из-за отсутствующих `_defmt_*` symbols.
+`cargo build -p host-sil --bins --locked --offline` дополнительно выявляет старый
+CDH API в `host-sil/src/bin/sat/channels.rs`. `cargo check -p examples-std --bins
+--locked --offline` блокируют отсутствующие `mock::phy` и `csp_demo::MTU`.
+Полная сборка workspace и аппаратная проверка не подтверждены.
+Ожидания переполнения в host-примерах адаптированы под байтовый бюджет.
 
 ### Удалённые прототипы
 
 Неиспользуемые экспериментальный RAM-журнал и самодельное секторное Flash-хранилище
 удалены вместе с экспортами, отдельными тестами и устаревшей документацией.
-`Storage`, `RamStorage`, `RamKeyValueStorage` и их тесты сохранены для существующих
-потребителей. Реализации старого трейта `KeyValueStorage` для W25Q64 нет;
-новый стек предоставляет key/value через готовый `MapStorage` и `Postcard<T>`.
+Текущие API: `QueueStorage`/`MapStorage`, `RamQueueStorage`/`RamMapStorage`.
+Реализации старого трейта `KeyValueStorage` для W25Q64 нет.
+Описание `SatelliteStorage` и typed helpers выше относится к прежнему стеку;
+master заменил его модулями `storage/map.rs` и `storage/queue.rs`
+с экспортами `open_map`/`open_queue`.
 
 ## Критичные устаревшие места
 
