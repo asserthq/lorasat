@@ -2,6 +2,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use defmt::info;
 use embassy_time::Instant;
+use sat_core::net::Address;
 
 static SEED: AtomicU32 = AtomicU32::new(1);
 
@@ -14,6 +15,12 @@ pub fn chip_uid() -> u32 {
         u0 ^ u1.rotate_left(11) ^ u2.rotate_left(22)
     };
     if uid == 0 { 1 } else { uid }
+}
+
+pub fn csp_address(uid: u32) -> Address {
+    const FIRST_CLIENT: u16 = 3;
+    const CLIENT_COUNT: u32 = (Address::MAX_VALUE - FIRST_CLIENT) as u32;
+    Address::new_unicast(FIRST_CLIENT + (uid % CLIENT_COUNT) as u16).unwrap()
 }
 
 pub fn init_seed() {
