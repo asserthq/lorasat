@@ -33,7 +33,7 @@ pub async fn run(spawner: Spawner) -> ! {
 
     let adcs_devices = adcs::init(&i2c_shared, coils)
         .await
-        .expect("MMC5983MA initialization failed");
+        .expect("ADCS initialization failed");
 
     info!("CDH, ADCS and EPS initialization complete");
 

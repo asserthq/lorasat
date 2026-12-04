@@ -43,6 +43,10 @@ pub mod storage {
     pub const DEPTH: usize = 16;
 }
 
+pub mod adcs {
+    pub const SUN_SENSORS_ENABLED: bool = false;
+}
+
 pub mod coils {
     pub const PWM_FREQUENCY_HZ: u32 = 20_000;
 }
