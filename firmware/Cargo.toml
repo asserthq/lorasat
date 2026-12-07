@@ -1,4 +1,3 @@
-#cargo run --release
 [package]
 name = "gs-tbeam-firmware"
 version = "0.1.0"
@@ -26,10 +25,6 @@ heapless = "0.9.3"
 defmt = "1.0.1"
 static_cell = "2"
 
-# Драйверы из asserthq/lorasat сейчас не собираются под микроконтроллер:
-# зависимость drv8833-driver требует std. Исправление: patches/0001-drivers-feature-coils.patch.
-# Пока оно не принято в репозиторий команды, драйверы берутся из вашего форка.
-# Когда исправление окажется в asserthq/lorasat, удалите эту секцию целиком.
 [patch."https://github.com/asserthq/lorasat"]
 sat-core    = { git = "https://github.com/MargaritaUlko/lorasat", branch = "fix-drivers-no-std" }
 sat-drivers = { git = "https://github.com/MargaritaUlko/lorasat", branch = "fix-drivers-no-std" }

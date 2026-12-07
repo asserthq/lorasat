@@ -6,20 +6,23 @@
 ```
 ┌──────────── ПК ────────────┐        ┌────────────── T-Beam ──────────────┐
 │ host/  (gs-host)           │  USB   │ firmware/                          │
-│ TransportImpl  (lorasat)   │◄──────►│ UART0 ◄──► ESP32 ◄──SPI──► LoRa ───┼──► эфир 868 МГц
-│ LinkImpl       (lorasat)   │ COBS   │            Radio1262 / Radio       │
-│ PhySerial      (этот репо) │        │            (sat-drivers, lorasat)  │
+│ CSP v2 / RDP   (lorasat)   │◄──────►│ UART0 ◄──► ESP32 ◄──SPI──► LoRa ───┼──► эфир
+│ PhySerial      (этот репо) │ COBS   │            Radio1262 / Radio       │
+│                            │        │            (sat-drivers, lorasat)  │
 └────────────────────────────┘        └────────────────────────────────────┘
 ```
 
 - **`firmware/`** — прошивка ESP32 на Rust (esp-hal + embassy). Плата работает прозрачным
   мостом: байты с USB передаёт в эфир, принятое из эфира отправляет на USB. Радиочип
   обслуживают драйверы из `sat-drivers` (`Radio1262` для SX1262, `Radio` для SX1276).
-- **`host/`** — программа станции на ПК. Использует `LinkImpl` и `TransportImpl` из
-  lorasat поверх `PhySerial` — реализации `PhyLayer` через COM-порт. Это тот же стек,
-  что в `sandbox-pc/src/bin/gs`, только вместо UDP-заглушки `PhyRadioUDP` — настоящее радио.
+- **`host/`** — программа станции на ПК. Использует CSP v2/RDP из `sat-csp` и команды
+  из `sat-core`. `PhySerial` реализует `CspInterface` поверх COM-порта, 115200 бод,
+  без изменения COBS-кадрирования.
 
-Драйверы и протокол не копируются: Cargo скачивает их из репозитория lorasat при сборке.
+`host/` закреплён на совместимом коммите `asserthq/lorasat`. Прошивка моста пока
+остаётся на своих старых зависимостях и по умолчанию работает на **868 МГц**.
+Для команд актуальному спутнику нужен мост и антенна на **433 МГц**. Проверьте
+вариант платы и радиопрофиль (SF12, 125 кГц, CR 4/5) перед эфирным тестом.
 
 ## Структура
 
@@ -31,9 +34,8 @@ firmware/
   src/usb.rs     кадрирование на USB: [COBS(пакет)][0x00]
 host/
   src/main.rs        режимы «станция» и «анализатор»
-  src/phy_serial.rs  PhyLayer через COM-порт
-patches/
-  0001-drivers-feature-coils.patch   исправление для lorasat (см. шаг 1)
+  src/phy_serial.rs  CspInterface через COM-порт
+
 ```
 
 ## Пины T-Beam
@@ -63,27 +65,12 @@ patches/
 
 ---
 
-## Шаг 1. Исправление драйверов lorasat (один раз)
+## Шаг 1. Зависимости старой прошивки моста
 
-В текущем `master` lorasat крейт `sat-drivers` не собирается ни под ESP32, ни под STM32:
-зависимость `drv8833-driver 0.1.0` (драйвер катушек, коммит «Доработка bdot, драйвер coils»)
-использует `std::sync::Arc` и `Mutex`. Патч делает драйвер катушек опциональным
-(фича `coils`).
-
-1. На https://github.com/asserthq/lorasat нажмите **Fork** → форк появится как `MargaritaUlko/lorasat`.
-2. В `cmd`:
-   ```
-   git clone https://github.com/asserthq/lorasat
-   cd lorasat
-   git checkout -b fix-drivers-no-std
-   git am путь\к\gs-tbeam\patches\0001-drivers-feature-coils.patch
-   git push -u origin fix-drivers-no-std
-   ```
-3. На GitHub в своём форке нажмите **Compare & pull request** → PR в `asserthq/lorasat`.
-
-`firmware/Cargo.toml` содержит секцию `[patch]`, которая берёт драйверы из ветки
-`fix-drivers-no-std` вашего форка. Когда PR примут, удалите эту секцию.
-`host/` патч не нужен: на ПК `std` есть.
+Ручная настройка не нужна. Секция `[patch]` в `firmware/Cargo.toml` берёт
+`sat-core` и `sat-drivers` из ветки `fix-drivers-no-std` форка
+`MargaritaUlko/lorasat`. Там драйвер катушек, требующий `std`, отключён
+по умолчанию. `host/` не использует эти переопределения.
 
 ## Шаг 2. Инструменты (один раз, Windows)
 
@@ -135,22 +122,37 @@ gs-bridge: pmu=AXP2101 radio=SX1262 ready
 ## Шаг 5. Программа на ПК
 
 ```
-cd gs-tbeam\host
-cargo run -- COM5            режим станции
-cargo run -- COM5 --sniff    режим анализатора
+cd ground_station\host
+cargo test --locked
+cargo run --locked -- COM5
+cargo run --locked -- COM5 --sniff
 ```
 
 Номер порта: **Диспетчер устройств → Порты (COM и LPT)**.
 
-**Режим станции.** Стек lorasat: `LinkImpl` (адрес станции, по умолчанию 2) +
-`TransportImpl`. Печатает маяки, датаграммы и сессии. Команды в консоли:
-`ping`, `fetch`, `help`, `quit`. Адреса задаются флагами: `--addr 2 --sat 1`.
+**Режим станции.** Команды `ping`, `help`, `quit`. Первый `ping` открывает RDP-сессию
+от НС `2` к спутнику `1:20`; ожидаемый ответ актуального CDH — `Ping: Received`.
+Адреса можно переопределить флагами `--addr 2 --sat 1`. Выгрузка Flash (`fetch`)
+пока не реализована.
 
-**Режим анализатора.** Печатает каждый кадр в эфире без фильтра по адресу:
-`BEACON` (с разобранным `Beacon`), `DATA src= dst=` (с разбором датаграммы транспорта
-или `ClientData`), `RAW` для байтов, которые не являются кадром lorasat.
+**Режим анализатора.** Печатает принятые кадры CSP v2 без фильтра по адресу,
+разбирает `Beacon` на порту 10 и показывает неизвестные кадры как `RAW`.
 
-## Шаг 6. Проверка радиосвязи
+## Шаг 6. Проверка актуального спутника
+
+`cargo test --locked` в `host/` проверяет `Ping` и `Received` через два CSP-стека
+и COBS-поток в памяти. Тест не требует COM-порта, но не проверяет USB, LoRa или
+прошивку спутника на плате.
+
+На железе после настройки моста на 433 МГц закройте монитор COM-порта,
+запустите `gs-host` и введите `ping`. Маяков на 433 МГц спутник не посылает.
+При `RDP connect: RDP operation timed out` проверьте радиопрофиль и обмен
+SYN/SYN-ACK; штатный 1-секундный интервал повторов может быть коротким при SF12.
+
+## История: тесты старого протокола
+
+Команды и ограничения ниже описывают первую версию станции и не применимы
+к текущему CSP v2 `host/`.
 
 **Две платы T-Beam** (обе прошиты `firmware/`, обе на одном компьютере):
 

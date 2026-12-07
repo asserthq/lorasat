@@ -1,31 +1,24 @@
-//! Программа наземной станции на ПК.
-//!
-//! Работает с эфиром через плату T-Beam с прошивкой `firmware/`.
-//! Протокол — из репозитория lorasat: `LinkImpl` (канальный уровень)
-//! и `TransportImpl` (транспортный уровень) поверх `PhySerial`.
-//!
-//! ```text
-//! gs-host COM5                 — станция: маяки, ping, fetch
-//! gs-host COM5 --sniff         — анализатор: печатает все кадры в эфире
-//! gs-host COM5 --addr 2 --sat 1
-//! ```
-
 mod defmt_stub;
 mod phy_serial;
 
-use std::io;
-use std::time::Duration;
+use std::{io, time::Duration};
 
-use log::*;
-use sat_core::comm::address::Address;
-use sat_core::comm::phy::PhyLayer;
-use sat_core::comm::{TransportEvent, TransportLayer, TransportSession};
-use sat_core::entity::{Beacon, ClientData};
-use sat_drivers::proto_impl::link::LinkImpl;
-use sat_drivers::proto_impl::link::frame::Frame;
-use sat_drivers::proto_impl::transport::TransportImpl;
-
+use log::{info, warn};
 use phy_serial::PhySerial;
+use sat_core::{
+    net::Address,
+    protocol::{Beacon, GroundCommand, GroundCommandResponse},
+};
+use sat_csp::{
+    CspInterface, DEFAULT_MTU, Flags, Packet, RdpClient, RdpConfig, RdpResources, RunnerBuilder,
+    StackResources,
+};
+
+const MTU: usize = DEFAULT_MTU;
+const COMMAND_PORT: u8 = 20;
+const BEACON_PORT: u8 = 10;
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(12);
+type HostResources = StackResources<MTU, 4, 0, 4>;
 
 struct Args {
     port: String,
@@ -35,26 +28,24 @@ struct Args {
 }
 
 const USAGE: &str = "usage: gs-host <PORT> [--addr N] [--sat N] [--sniff]\n\
-                     \n\
-                     PORT     COM-порт платы T-Beam (Windows: COM5, Linux: /dev/ttyUSB0)\n\
+                     PORT     COM-порт T-Beam (COM5 или /dev/ttyUSB0)\n\
                      --addr   адрес станции (по умолчанию 2)\n\
-                     --sat    адрес спутника (по умолчанию 1, как в tx_flash)\n\
-                     --sniff  печатать все кадры в эфире без фильтра по адресу";
+                     --sat    адрес спутника (по умолчанию 1)\n\
+                     --sniff  печатать принятые кадры CSP v2";
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut args = Args {
         port: String::new(),
-        gs_addr: Address(2),
-        sat_addr: Address(1),
+        gs_addr: Address::new_unicast(2).unwrap(),
+        sat_addr: Address::new_unicast(1).unwrap(),
         sniff: false,
     };
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--addr" => args.gs_addr = Address(parse_u32(it.next())?),
-            "--sat" => args.sat_addr = Address(parse_u32(it.next())?),
+            "--addr" => args.gs_addr = parse_address(it.next())?,
+            "--sat" => args.sat_addr = parse_address(it.next())?,
             "--sniff" => args.sniff = true,
-            "-h" | "--help" => return Err(USAGE.into()),
             p if args.port.is_empty() && !p.starts_with('-') => args.port = p.into(),
             other => return Err(format!("неизвестный аргумент: {other}\n\n{USAGE}")),
         }
@@ -62,178 +53,243 @@ fn parse_args() -> Result<Args, String> {
     if args.port.is_empty() {
         return Err(USAGE.into());
     }
+    if args.gs_addr == args.sat_addr && !args.sniff {
+        return Err("Адреса НС и спутника должны различаться".into());
+    }
     Ok(args)
 }
 
-/// Число в десятичном виде или с префиксом 0x.
-fn parse_u32(s: Option<String>) -> Result<u32, String> {
-    let s = s.ok_or("после флага ожидается число")?;
-    let r = match s.strip_prefix("0x") {
-        Some(hex) => u32::from_str_radix(hex, 16),
-        None => s.parse(),
+fn parse_address(value: Option<String>) -> Result<Address, String> {
+    let text = value.ok_or("после флага ожидается адрес CSP")?;
+    let parsed = match text.strip_prefix("0x") {
+        Some(hex) => u16::from_str_radix(hex, 16),
+        None => text.parse(),
     };
-    r.map_err(|_| format!("не число: {s}"))
+    parsed
+        .ok()
+        .and_then(Address::new_unicast)
+        .ok_or_else(|| format!("недопустимый адрес CSP: {text}"))
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
-    let args = match parse_args() {
-        Ok(a) => a,
-        Err(msg) => {
-            eprintln!("{msg}");
-            std::process::exit(2);
-        }
-    };
-
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let args = parse_args().map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     info!("Открываю {} ...", args.port);
-    let phy = PhySerial::new(&args.port).await?;
-
+    let serial = PhySerial::new(&args.port).await?;
     if args.sniff {
-        sniff(phy).await
+        sniff(serial).await
     } else {
-        ground_station(phy, args.gs_addr, args.sat_addr).await
+        ground_station(serial, args.gs_addr, args.sat_addr).await
     }
 }
 
-/// Режим анализатора: каждый принятый кадр разбирается и печатается.
-async fn sniff(mut phy: PhySerial) -> io::Result<()> {
-    info!("Режим анализатора: печатаю все кадры (Ctrl+C — выход)");
-    let mut buf = [0u8; 255];
+async fn sniff(mut interface: impl CspInterface<Error = io::Error>) -> io::Result<()> {
+    info!("Режим анализатора CSP v2 (Ctrl+C — выход)");
+    let mut buffer = [0; MTU];
     loop {
-        let n = phy.recv_bytes(&mut buf).await?;
-        let raw = &buf[..n];
-        match postcard::from_bytes::<Frame>(raw) {
-            Ok(Frame::Beacon(b)) => match postcard::from_bytes::<Beacon>(b.payload) {
-                Ok(beacon) => info!(
-                    "BEACON  sat={:?} interval={}s timestamp={}",
-                    beacon.sat_addr, beacon.interval_sec, beacon.timestamp
-                ),
-                Err(_) => info!("BEACON  payload={:02x?}", b.payload),
-            },
-            Ok(Frame::Data(d)) => {
-                let what = describe_payload(d.payload);
-                info!(
-                    "DATA    src=0x{:08x} dst=0x{:08x} len={} {}",
-                    d.src,
-                    d.dst,
-                    d.payload.len(),
-                    what
-                );
-            }
-            Err(_) => info!("RAW     {} байт (не кадр lorasat): {:02x?}", n, raw),
+        let length = interface.receive(&mut buffer).await?;
+        let frame = &buffer[..length];
+        let Ok(packet) = Packet::<MTU>::decode(frame) else {
+            info!("RAW {length} байт: {frame:02x?}");
+            continue;
+        };
+        let header = packet.header();
+        if header.flags() == Flags::NONE
+            && header.source_port() == BEACON_PORT
+            && header.destination_port() == BEACON_PORT
+            && let Ok(beacon) = Beacon::decode(packet.payload())
+        {
+            info!(
+                "BEACON sat={} interval={}s timestamp={}",
+                beacon.sat_addr.get(),
+                beacon.interval_sec,
+                beacon.timestamp
+            );
+        } else {
+            info!(
+                "CSP {}:{} -> {}:{} {:?} payload={:02x?}",
+                header.source(),
+                header.source_port(),
+                header.destination(),
+                header.destination_port(),
+                header.flags(),
+                packet.payload()
+            );
         }
     }
 }
 
-/// Пытается понять, что лежит в Data-кадре.
-fn describe_payload(p: &[u8]) -> String {
-    // Транспортный уровень: первый байт — тег (0x00 датаграмма, 0x01 сервисный PDU).
-    match p.first() {
-        Some(0x00) => {
-            return format!("transport datagram: {:?}", String::from_utf8_lossy(&p[1..]));
-        }
-        Some(0x01) => return format!("transport srv-pdu: {:02x?}", &p[1..]),
-        _ => {}
+async fn ground_station(
+    interface: impl CspInterface<Error = io::Error>,
+    gs_addr: Address,
+    sat_addr: Address,
+) -> io::Result<()> {
+    let resources = HostResources::new();
+    let rdp = RdpResources::new();
+    let mut builder =
+        RunnerBuilder::new(gs_addr.get(), interface, &resources).map_err(debug_error)?;
+    let client = builder
+        .rdp_client(&rdp, RdpConfig::new(0x1000))
+        .map_err(debug_error)?;
+    let mut runner = builder.build();
+    tokio::select! {
+        result = runner.run() => result.map_err(debug_error),
+        result = console(client, gs_addr, sat_addr) => result,
+        _ = rdp_clock(&rdp) => unreachable!("RDP clock stopped"),
     }
-    // Данные клиента без транспорта (client → tx_flash).
-    if let Ok(cd) = postcard::from_bytes::<ClientData>(p) {
-        return format!("ClientData: {:02x?}", cd.data);
-    }
-    format!("{:02x?}", p)
 }
 
-/// Режим станции: тот же стек, что у `sandbox-pc/src/bin/gs`, но с настоящим радио.
-async fn ground_station(phy: PhySerial, gs_addr: Address, sat_addr: Address) -> io::Result<()> {
-    let link = LinkImpl::new(gs_addr, phy);
-    let mut transport = TransportImpl::new(link);
+async fn rdp_clock(resources: &RdpResources<MTU>) -> ! {
+    let start = tokio::time::Instant::now();
+    let mut ticker = tokio::time::interval(Duration::from_millis(10));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        ticker.tick().await;
+        resources.update_time(start.elapsed().as_millis() as u32);
+    }
+}
 
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+async fn console(
+    client: RdpClient<'_, MTU>,
+    gs_addr: Address,
+    sat_addr: Address,
+) -> io::Result<()> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match io::stdin().read_line(&mut line) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let cmd = line.trim().to_string();
-                    if !cmd.is_empty() && tx.send(cmd).is_err() {
+        for line in io::stdin().lines() {
+            match line {
+                Ok(line) if !tx.is_closed() => {
+                    if tx.send(line).is_err() {
                         break;
                     }
                 }
+                _ => break,
             }
         }
     });
 
-    info!("Станция готова: адрес {:?}, спутник {:?}", gs_addr, sat_addr);
-    info!("Команды: ping, fetch, help, quit");
-
-    let mut buf = [0u8; 512];
-    loop {
-        while let Ok(cmd) = rx.try_recv() {
-            match cmd.as_str() {
-                "ping" => {
-                    info!("→ ping на {:?}", sat_addr);
-                    if let Err(e) = transport.send_datagram(sat_addr, b"ping").await {
-                        error!("ping: {e:?}");
-                    }
+    info!(
+        "НС {}, спутник {}:{}; команды: ping, help, quit",
+        gs_addr.get(),
+        sat_addr.get(),
+        COMMAND_PORT
+    );
+    let mut client = Some(client);
+    let mut connection = None;
+    while let Some(line) = rx.recv().await {
+        match line.trim() {
+            "ping" => {
+                if let Some(client) = client.take() {
+                    info!("Открываю RDP-сессию к {}:{}", sat_addr.get(), COMMAND_PORT);
+                    connection = Some(
+                        client
+                            .connect(sat_addr.get(), COMMAND_PORT)
+                            .await
+                            .map_err(|error| io::Error::other(format!("RDP connect: {error}")))?,
+                    );
                 }
-                "fetch" => {
-                    info!("→ fetch на {:?}", sat_addr);
-                    if let Err(e) = transport.send_datagram(sat_addr, b"fetch").await {
-                        error!("fetch: {e:?}");
-                    }
-                }
-                "help" => info!("Команды: ping, fetch, help, quit"),
-                "quit" | "exit" => return Ok(()),
-                other => warn!("неизвестная команда: {other}"),
+                let response = ping(connection.as_mut().expect("RDP session open")).await?;
+                info!("Ping: {response:?}");
             }
+            "help" => info!("Команды: ping, help, quit"),
+            "quit" | "exit" => break,
+            "" => {}
+            other => warn!("Неизвестная команда: {other}"),
         }
+    }
+    Ok(())
+}
 
-        match tokio::time::timeout(Duration::from_millis(250), transport.next(&mut buf)).await {
-            Ok(Ok(TransportEvent::Beacon { payload })) => {
-                match postcard::from_bytes::<Beacon>(payload) {
-                    Ok(b) => info!(
-                        "← BEACON sat={:?} interval={}s timestamp={}",
-                        b.sat_addr, b.interval_sec, b.timestamp
-                    ),
-                    Err(_) => info!("← BEACON ({} байт)", payload.len()),
-                }
-            }
-            Ok(Ok(TransportEvent::Datagram { from, data })) => {
-                info!("← DATAGRAM от {:?}: {:?}", from, String::from_utf8_lossy(data));
-            }
-            Ok(Ok(TransportEvent::Session(mut s))) => {
-                let peer = s.peer_addr();
-                info!("← SESSION от {:?}", peer);
-                let mut total = 0usize;
-                let mut sbuf = [0u8; 8192];
-                // Сессия забирает канал себе; станция возвращается к работе,
-                // когда спутник закончит передачу или связь пропадёт.
-                loop {
-                    match tokio::time::timeout(Duration::from_secs(15), s.recv(&mut sbuf)).await {
-                        Ok(Ok(data)) => {
-                            total += data.len();
-                            info!("  данные {} байт (всего {})", data.len(), total);
-                        }
-                        Ok(Err(e)) => {
-                            warn!("  сессия закрыта: {e:?}");
-                            break;
-                        }
-                        Err(_) => {
-                            warn!("  сессия: 15 с без данных, завершаю");
-                            break;
-                        }
+async fn ping(
+    connection: &mut sat_csp::RdpConnection<'_, MTU>,
+) -> io::Result<GroundCommandResponse> {
+    let mut buffer = [0; 8];
+    let request = GroundCommand::Ping
+        .encode(&mut buffer)
+        .map_err(debug_error)?;
+    connection
+        .send(request)
+        .await
+        .map_err(|error| io::Error::other(format!("RDP send: {error}")))?;
+    let response = tokio::time::timeout(RESPONSE_TIMEOUT, connection.recv())
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "satellite did not answer Ping"))?;
+    GroundCommandResponse::decode(response.payload())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))
+}
+
+fn debug_error(error: impl std::fmt::Debug) -> io::Error {
+    io::Error::other(format!("{error:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ping_roundtrip_over_cobs() {
+        let (host_stream, sat_stream) = tokio::io::duplex(128);
+        let host_resources = HostResources::new();
+        let sat_resources = HostResources::new();
+        let host_rdp = RdpResources::new();
+        let sat_rdp = RdpResources::new();
+        let mut host_builder =
+            RunnerBuilder::new(2, PhySerial::from_stream(host_stream), &host_resources).unwrap();
+        let client = host_builder
+            .rdp_client(&host_rdp, RdpConfig::new(0x1000))
+            .unwrap();
+        let mut host_runner = host_builder.build();
+        let mut sat_builder =
+            RunnerBuilder::new(1, PhySerial::from_stream(sat_stream), &sat_resources).unwrap();
+        let mut listener = sat_builder
+            .listen_rdp(COMMAND_PORT, &sat_rdp, RdpConfig::new(0x2000))
+            .unwrap();
+        let mut sat_runner = sat_builder.build();
+
+        let exchange = async {
+            tokio::join!(
+                async {
+                    let mut connection = client.connect(1, COMMAND_PORT).await.unwrap();
+                    for _ in 0..2 {
+                        assert_eq!(
+                            ping(&mut connection).await.unwrap(),
+                            GroundCommandResponse::Received
+                        );
+                    }
+                },
+                async {
+                    let mut connection = listener.accept().await.unwrap();
+                    for _ in 0..2 {
+                        let request = connection.recv().await;
+                        assert_eq!(
+                            GroundCommand::decode(request.payload()).unwrap(),
+                            GroundCommand::Ping
+                        );
+                        let mut buffer = [0; 8];
+                        let response = GroundCommandResponse::Received.encode(&mut buffer).unwrap();
+                        connection.send(response).await.unwrap();
                     }
                 }
-                warn!(
-                    "После сессии канал остаётся у неё (ограничение TransportImpl). Перезапустите программу."
-                );
-                return Ok(());
+            );
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                result = host_runner.run() => panic!("host runner stopped: {result:?}"),
+                result = sat_runner.run() => panic!("sat runner stopped: {result:?}"),
+                _ = rdp_clock(&host_rdp) => unreachable!(),
+                _ = rdp_clock(&sat_rdp) => unreachable!(),
+                () = exchange => {},
             }
-            Ok(Err(e)) => error!("transport: {e:?}"),
-            Err(_) => {} // таймаут — проверяем команды
-        }
+        })
+        .await
+        .expect("CSP/RDP exchange timed out");
     }
 }
