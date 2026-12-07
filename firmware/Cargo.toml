@@ -17,9 +17,17 @@ required-features = ["erase-w25q64"]
 test = false
 bench = false
 
+[[bin]]
+name = "inspect-w25q64"
+path = "../tools/inspect-w25q64.rs"
+required-features = ["inspect-w25q64"]
+test = false
+bench = false
+
 [features]
 default = ["defmt"]
 erase-w25q64 = ["dep:embedded-storage-async"]
+inspect-w25q64 = ["dep:embedded-storage-async", "dep:sequential-storage"]
 defmt = ["sat_core/defmt", "sat_drivers/defmt", "sat_csp/defmt", "sat_subsystems/defmt"]
 
 [dependencies]
@@ -45,6 +53,7 @@ heapless = { version = "0.9.3", features = ["serde"] }
 embassy-futures = { version = "0.1.2", features = ["defmt"] }
 embedded-hal-bus = { version = "0.3.0", features = ["defmt-03", "async"] }
 embedded-storage-async = { version = "0.4.1", optional = true }
+sequential-storage = { version = "=8.0.2", optional = true }
 embassy-sync = { version = "0.8.0", features = ["defmt"]}
 embassy-embedded-hal = { version = "0.6.0", features = ["defmt"] }
 static_cell = "2"

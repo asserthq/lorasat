@@ -8,7 +8,7 @@ pub(crate) async fn init(parts: FlashParts) -> Result<Flash, FlashError> {
     Flash::new_autodetect(parts.spi).await
 }
 
-#[cfg(feature = "erase-w25q64")]
+#[cfg(any(feature = "erase-w25q64", feature = "inspect-w25q64"))]
 pub async fn init_for_maintenance() -> Result<Flash, FlashError> {
     use embassy_stm32::{Config, rcc::Sysclk};
 

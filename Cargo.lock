@@ -2030,6 +2030,7 @@ dependencies = [
  "sat-csp",
  "sat-drivers",
  "sat-subsystems",
+ "sequential-storage",
  "serde",
  "static_cell",
 ]
