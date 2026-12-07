@@ -15,9 +15,7 @@ use embassy_stm32::{bind_interrupts, dma, interrupt, peripherals, spi};
 use embassy_time::Delay;
 use embedded_hal_bus::spi::ExclusiveDevice;
 
-use sat_core::comm::Address;
-use sat_drivers::lora::Radio1262;
-use sat_drivers::proto_impl::link::LinkImpl;
+use sat_drivers::radio::RadioSx1262;
 
 use crate::device::Device;
 
@@ -55,15 +53,15 @@ async fn main(spawner: Spawner) {
     );
     let spi = ExclusiveDevice::new(spi, nss, Delay).unwrap();
 
-    let radio = Radio1262::new(spi, reset, irq_dio1, irq_busy, None, None, Delay, LORA_FREQ)
+    let radio = RadioSx1262::new(spi, reset, irq_dio1, irq_busy, None, None, Delay, LORA_FREQ)
         .await
         .unwrap();
     info!("LoRa init OK");
 
-    let node_addr = identity::chip_uid();
-    let link = LinkImpl::new(Address(node_addr), radio);
-    info!("node addr = 0x{:08x}", node_addr);
+    let uid = identity::chip_uid();
+    let address = identity::csp_address(uid);
+    info!("node UID=0x{:08x}, CSP address={}", uid, address.get());
 
-    let mut node = Device::new(link);
+    let mut node = Device::new(radio, address, uid);
     node.run().await;
 }
