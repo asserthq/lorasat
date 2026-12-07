@@ -1,4 +1,4 @@
-use defmt_or_log::info;
+use defmt_or_log::{debug, info};
 use embassy_time::{Duration, Timer};
 use sat_core::eps::{EpsCommand, EpsEvent};
 
@@ -19,7 +19,7 @@ impl<'a> EpsSystem<'a> {
         info!("EPS started");
         loop {
             Timer::after(Duration::from_secs(5)).await;
-            info!("EPS working ...");
+            debug!("EPS working ...");
             self.send_event(EpsEvent::TestEvent("mega work event"))
                 .await;
         }

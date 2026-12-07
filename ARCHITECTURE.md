@@ -905,7 +905,7 @@ bytes 16..   opaque client payload
 
 Client payload не декодируется satellite payload subsystem. Он сохраняется opaque вместе с source и receive time.
 
-Текущий Payload ещё не запущен в firmware. Service radio и worker handle только резервируются.
+`PayloadSystem` ещё не запущен в firmware. Сервисное радио передаёт маяк АСП отдельной задачей; приём данных и подключение хранилища пока не реализованы на борту.
 
 ## 11. Firmware realization
 
@@ -920,11 +920,12 @@ Client payload не декодируется satellite payload subsystem. Он �
 - SPI flash;
 - I2C1/I2C2/I2C3 sensor buses.
 
-Platform radio используется CDH/CSP. Service radio, flash SPI, I2C2/I2C3 пока удерживаются, но не используются.
+Platform radio (433 МГц) используется CDH для команд НС и ответов RDP, без периодических маяков. Service radio (868 МГц) передаёт маяк АСП. Flash пока не подключена к очереди данных.
 
 ### 11.2. Tasks
 
-- `tasks::cdh::run` создаёт CSP resources, binds ports, создаёт CDH и совместно poll-ит runner/CDH/RDP clock через `select3`.
+- `tasks::cdh::run` запускает CSP Runner, CDH без периодических маяков и часы RDP через `select3`.
+- `tasks::service_beacon::run` отправляет маяк АСП через отдельный CSP Runner без RDP.
 - `tasks::adcs::run` создаёт `AdcsSystem` из magnetometer, disabled coils и worker handle.
 - `tasks::eps::run` создаёт stub `EpsSystem`.
 
@@ -939,9 +940,9 @@ Platform radio используется CDH/CSP. Service radio, flash SPI, I2C2/
 - bound socket count `1`;
 - RX queue depth `4`;
 - satellite address `1`;
-- beacon port `10`;
-- command/RDP port `20`;
-- beacon interval `10 s`;
+- маяк АСП на порту `10`, только на 868 МГц;
+- команды RDP на порту `20`, на 433 МГц;
+- интервал маяка `10 s`;
 - RDP clock update every `10 ms`.
 
 Текущий CDH использует две отдельные `RamStorage<300, 16>`. Flash driver и partitioned `SatelliteStorage` ещё не включены в firmware wiring.

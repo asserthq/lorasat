@@ -1,3 +1,4 @@
+use defmt::info;
 use embassy_futures::select::select3;
 use embassy_time::{Duration, Instant, Timer};
 use sat_csp::RdpResources;
@@ -7,7 +8,8 @@ use sat_subsystems::cdh::{CdhConfig, CdhSystem, ControllerHandles};
 use crate::{
     config::{
         cdh::BEACON_INTERVAL_SECS,
-        network::{BEACON_PORT, MTU, SATELLITE_ADDRESS},
+        network::{BEACON_PORT, COMMAND_PORT, MTU, SATELLITE_ADDRESS},
+        radio::PLATFORM,
         storage::{DEPTH as STORAGE_DEPTH, ENTRY_SIZE as STORAGE_ENTRY_SIZE},
     },
     devices::radios::RadioSx1262,
@@ -37,7 +39,16 @@ pub(crate) async fn run(interface: RadioSx1262, handles: ControllerHandles<'stat
         RamQueueStorage::<STORAGE_ENTRY_SIZE, STORAGE_DEPTH>::new(),
     );
 
-    let _ = select3(runner.run(), cdh.run(), run_rdp_clock(&resources.rdp)).await;
+    info!(
+        "[SAT::CDH] {} Hz: listening for RDP on CSP port {}, no periodic beacon",
+        PLATFORM.frequency_hz, COMMAND_PORT
+    );
+    let _ = select3(
+        runner.run(),
+        cdh.run_without_beacons(),
+        run_rdp_clock(&resources.rdp),
+    )
+    .await;
 
     panic!("CDH task stopped")
 }

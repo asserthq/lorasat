@@ -11,7 +11,7 @@ harness = false
 
 [features]
 default = ["defmt"]
-defmt = ["sat_core/defmt", "sat_drivers/defmt", "sat_csp/defmt"]
+defmt = ["sat_core/defmt", "sat_drivers/defmt", "sat_csp/defmt", "sat_subsystems/defmt"]
 
 [dependencies]
 sat_core = { package = "sat-core", path = "../core", default-features = false }
