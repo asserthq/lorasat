@@ -1,0 +1,16 @@
+[package]
+name = "gs-host"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+sat-core = { git = "https://github.com/asserthq/lorasat", rev = "af51a78c23a10823e34c5bbfe03db18d062602dd", default-features = false }
+sat-csp = { git = "https://github.com/asserthq/lorasat", rev = "af51a78c23a10823e34c5bbfe03db18d062602dd", default-features = false, features = ["log"] }
+
+critical-section = { version = "1.2", features = ["std"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "io-util"] }
+tokio-serial = "5.4"
+
+log = "0.4"
+env_logger = "0.11"
+defmt = "1.0.1"
