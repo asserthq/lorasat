@@ -1,232 +1,61 @@
-# `app-template`
+# LoRaSat
 
-> Quickly set up a [`probe-rs`] + [`defmt`] + [`flip-link`] embedded project
+LoRaSat — прошивка спутника и абонентского устройства (АСП), наземная станция и симулятор для проверки обмена без плат. Пакеты идут по CSP v2; для команд наземной станции используется RDP.
 
-[`probe-rs`]: https://crates.io/crates/probe-rs
-[`defmt`]: https://github.com/knurling-rs/defmt
-[`flip-link`]: https://github.com/knurling-rs/flip-link
+## Радиоканалы
 
-## Dependencies
+| Канал | Назначение | Настройки |
+| --- | --- | --- |
+| **868 МГц** | Спутник и АСП | Спутник (`1`) отправляет широковещательный маяк на порт `10` каждые 10 с. АСП отвечает телеметрией на `1:11`. |
+| **433 МГц** | Наземная станция (НС) и спутник | НС (`2`) открывает RDP-сессию к `1:20`. На этом канале спутник не отправляет периодические маяки. |
 
-### 1. `flip-link`:
+Приём от АСП, запись в W25Q64 и чтение после перезапуска проверены на платах. `PayloadSystem` хранит телеметрию в FIFO во внешней Flash. `Ping` по RDP можно проверить на ПК; обмен с T-Beam на 433 МГц ещё предстоит проверить. Выгрузка очереди на НС и удаление записей после подтверждения сохранения пока не реализованы.
 
-```bash
-cargo install flip-link
+## Где что лежит
+
+- [`firmware/`](firmware/) — прошивка спутника, STM32F407VG.
+- [`client-device/`](client-device/) — прошивка АСП, STM32F072CB.
+- [`gs-tbeam/`](gs-tbeam/README.md) — НС: `host/` на ПК и `firmware/` для платы T-Beam (мост USB–LoRa). Оба пакета собираются отдельно от корневого Cargo workspace.
+- [`host-sil/`](host-sil/) — симуляция спутника, НС и АСП через UDP. Сценарий `sat` + `gs` сейчас не собирается и не входит в быстрый старт.
+- [`core/`](core/), [`csp/`](csp/), [`drivers/`](drivers/), [`subsystems/`](subsystems/) — общий протокол, драйверы и логика подсистем.
+- [`tools/`](tools/README.md) — просмотр очереди АСП и полное стирание W25Q64. [Архитектура и детали реализации](ARCHITECTURE.md).
+
+## Проверка без плат
+
+Из корня репозитория запустите тесты программы наземной станции:
+
+```sh
+cargo test --locked --manifest-path gs-tbeam/host/Cargo.toml
 ```
 
-### 2. `probe-rs`:
+Тест `ping_roundtrip_over_cobs` проверяет два `Ping` подряд и ответы `Received` через COBS и RDP. Вместо спутника — тестовый сервер в памяти. COM-порт не нужен; радио и физическую Flash этот тест не проверяет.
 
-Install probe-rs by following the instructions at <https://probe.rs/docs/getting-started/installation/>.
+Тесты библиотек на ПК:
 
-### 3. [`cargo-generate`]:
-
-```bash
-cargo install cargo-generate
+```sh
+cargo test --locked -p sat-core -p sat-csp -p sat-drivers -p sat-subsystems --no-default-features --features log
 ```
 
-[`cargo-generate`]: https://crates.io/crates/cargo-generate
+## Сборка и запуск на платах
 
-> *Note:* You can also just clone this repository instead of using `cargo-generate`, but this involves additional manual adjustments.
+Установите Rust через `rustup`, [`probe-rs`](https://probe.rs/docs/getting-started/installation/) и линковщик `flip-link`:
 
-## Setup
-
-### 1. Initialize the project template
-
-```bash
-cargo generate \
-    --git https://github.com/knurling-rs/app-template \
-    --branch main \
-    --name my-app
+```sh
+rustup target add thumbv7em-none-eabihf thumbv6m-none-eabi
+cargo install flip-link --locked
 ```
 
-If you look into your new `my-app` folder, you'll find that there are a few `TODO`s in the files marking the properties you need to set.
+Подключите отладчик по SWD. Запускайте Cargo **из каталога нужной прошивки**, чтобы подхватилась её `.cargo/config.toml`:
 
-Let's walk through them together now.
+| Каталог | Только собрать | Прошить и открыть логи |
+| --- | --- | --- |
+| `firmware/` | `cargo build --locked --bin sat-firmware` | `cargo run --locked --bin sat-firmware` |
+| `client-device/` | `cargo build --locked --bin client` | `cargo run --locked --bin client` |
 
-### 2. Set `probe-rs` chip
+Для проверки АСП дождитесь маяка в его логе и `stored … in W25Q` в логе спутника. Затем можно прочитать очередь после перезапуска утилитой [`inspect-w25q64`](tools/README.md#просмотр-очереди-асп-на-w25q64). Она не меняет W25Q64, но временно заменяет программу во внутренней Flash STM32.
 
-Pick a chip from ` probe-rs chip list` and enter it into `.cargo/config.toml`.
+**T-Beam:** штатная прошивка моста пока настроена на 868 МГц. Для команд спутнику нужен мост и антенна на 433 МГц и согласованный профиль LoRa (SF12, 125 кГц, CR 4/5). После настройки моста запустите из `gs-tbeam/host/` `cargo run --locked -- COM5` (подставьте свой порт) и введите `ping`. Подробности — в [README станции](gs-tbeam/README.md).
 
-If, for example, you have a nRF52840 Development Kit as used in one of [our exercises], replace `{{chip}}` with `nRF52840_xxAA`.
+## Лицензия
 
-[our workshops]: https://rust-exercises.ferrous-systems.com
-
-```diff
- # .cargo/config.toml
--runner = ["probe-rs", "run", "--chip", "$CHIP", "--log-format=oneline"]
-+runner = ["probe-rs", "run", "--chip", "nRF52840_xxAA", "--log-format=oneline"]
-```
-
-### 3. Adjust the compilation target
-
-In `.cargo/config.toml`, pick the right compilation target for your board.
-
-```diff
- # .cargo/config.toml
- [build]
--target = "thumbv6m-none-eabi"    # Cortex-M0 and Cortex-M0+
--# target = "thumbv7m-none-eabi"    # Cortex-M3
--# target = "thumbv7em-none-eabi"   # Cortex-M4 and Cortex-M7 (no FPU)
--# target = "thumbv7em-none-eabihf" # Cortex-M4F and Cortex-M7F (with FPU)
-+target = "thumbv7em-none-eabihf" # Cortex-M4F (with FPU)
-```
-
-Add the target with `rustup`.
-
-```bash
-rustup target add thumbv7em-none-eabihf
-```
-
-### 4. Add a HAL as a dependency
-
-In `Cargo.toml`, list the Hardware Abstraction Layer (HAL) for your board as a dependency.
-
-For the nRF52840 you'll want to use the [`nrf52840-hal`].
-
-[`nrf52840-hal`]: https://crates.io/crates/nrf52840-hal
-
-```diff
- # Cargo.toml
- [dependencies]
--# some-hal = "1.2.3"
-+nrf52840-hal = "0.14.0"
-```
-
-⚠️ Note for RP2040 users ⚠️
-
-You will need to not just specify the `rp-hal` HAL, but a BSP (board support crate) which includes a second stage bootloader. Please find a list of available BSPs [here](https://github.com/rp-rs/rp-hal-boards#packages).
-
-### 5. Import your HAL
-
-Now that you have selected a HAL, fix the HAL import in `src/lib.rs`
-
-```diff
- // my-app/src/lib.rs
--// use some_hal as _; // memory layout
-+use nrf52840_hal as _; // memory layout
-```
-
-### (6. Get a linker script)
-
-Some HAL crates require that you manually copy over a file called `memory.x` from the HAL to the root of your project. For nrf52840-hal, this is done automatically so no action is needed. For other HAL crates, see their documentation on where to find an example file.
-
-The `memory.x` file should look something like:
-
-```text
-MEMORY
-{
-  FLASH : ORIGIN = 0x00000000, LENGTH = 1024K
-  RAM   : ORIGIN = 0x20000000, LENGTH = 256K
-}
-```
-
-The `memory.x` file is included in the `cortex-m-rt` linker script `link.x`, and so `link.x` is the one you should tell `rustc` to use (see the `.cargo/config.toml` file where we do that).
-
-### 7. Run!
-
-You are now all set to `cargo-run` your first `defmt`-powered application!
-There are some examples in the `src/bin` directory.
-
-Start by `cargo run`-ning `my-app/src/bin/hello.rs`:
-
-```console
-$ # `rb` is an alias for `run --bin`
-$ cargo rb hello
-    Finished `dev` profile [optimized + debuginfo] target(s) in 0.01s
-     Running `probe-rs run --chip nrf52840_xxaa --log-format=oneline target/thumbv6m-none-eabi/debug/hello`
-      Erasing ✔ 100% [####################]   8.00 KiB @  15.79 KiB/s (took 1s)
-  Programming ✔ 100% [####################]   8.00 KiB @  13.19 KiB/s (took 1s)                                                                                                                        Finished in 1.11s
-Hello, world!
-
-$ echo $?
-0
-```
-
-If you're running out of memory (`flip-link` bails with an overflow error), you can decrease the size of the device memory buffer by setting the `DEFMT_RTT_BUFFER_SIZE` environment variable. The default value is 1024 bytes, and powers of two should be used for optimal performance:
-
-```console
-$ DEFMT_RTT_BUFFER_SIZE=64 cargo rb hello
-```
-
-### (8. Set `rust-analyzer.linkedProjects`)
-
-If you are using [rust-analyzer] with VS Code for IDE-like features you can add following configuration to your `.vscode/settings.json` to make it work transparently across workspaces. Find the details of this option in the [RA docs].
-
-```json
-{
-    "rust-analyzer.linkedProjects": [
-        "Cargo.toml",
-        "firmware/Cargo.toml",
-    ]
-}
-```
-
-[RA docs]: https://rust-analyzer.github.io/manual.html#configuration
-[rust-analyzer]: https://rust-analyzer.github.io/
-
-## Running tests
-
-The template comes configured for running unit tests and integration tests on the target.
-
-Unit tests reside in the library crate and can test private API; the initial set of unit tests are in `src/lib.rs`.
-`cargo test --lib` will run those unit tests.
-
-```console
-$ cargo test --lib
-   Compiling example v0.1.0 (./knurling-rs/example)
-    Finished `test` profile [optimized + debuginfo] target(s) in 0.15s
-     Running unittests src/lib.rs (target/thumbv6m-none-eabi/debug/deps/example-2b0d0e25d141bf57)
-      Erasing ✔ 100% [####################]   8.00 KiB @  15.99 KiB/s (took 1s)
-  Programming ✔ 100% [####################]   8.00 KiB @  13.33 KiB/s (took 1s)                                                                                                                        Finished in 1.10s
-(1/1) running `it_works`...
-all tests passed!
-```
-
-Integration tests reside in the `tests` directory; the initial set of integration tests are in `tests/integration.rs`.
-`cargo test --test integration` will run those integration tests.
-Note that the argument of the `--test` flag must match the name of the test file in the `tests` directory.
-
-```console
-$ cargo test --test integration
-   Compiling example v0.1.0 (./knurling-rs/example)
-    Finished `test` profile [optimized + debuginfo] target(s) in 0.10s
-     Running tests/integration.rs (target/thumbv6m-none-eabi/debug/deps/integration-aaaff41151f6a722)
-      Erasing ✔ 100% [####################]   8.00 KiB @  16.03 KiB/s (took 0s)
-  Programming ✔ 100% [####################]   8.00 KiB @  13.19 KiB/s (took 1s)                                                                                                                        Finished in 1.11s
-(1/1) running `it_works`...
-all tests passed!
-```
-
-Note that to add a new test file to the `tests` directory you also need to add a new `[[test]]` section to `Cargo.toml`.
-
-To run all the tests via `cargo test` the tests need to be explicitly disabled for all the existing binary targets.
-See `Cargo.toml` for details on how to do this.
-
-## Support
-
-`app-template` is part of the [Knurling] project, [Ferrous Systems]' effort at
-improving tooling used to develop for embedded systems.
-
-If you think that our work is useful, consider sponsoring it via [GitHub
-Sponsors].
-
-## License
-
-Licensed under either of
-
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
-  http://www.apache.org/licenses/LICENSE-2.0)
-
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
-
-at your option.
-
-### Contribution
-
-Unless you explicitly state otherwise, any contribution intentionally submitted
-for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-licensed as above, without any additional terms or conditions.
-
-[Knurling]: https://knurling.ferrous-systems.com
-[Ferrous Systems]: https://ferrous-systems.com/
-[GitHub Sponsors]: https://github.com/sponsors/knurling-rs
+На выбор: [MIT](LICENSE-MIT) или [Apache-2.0](LICENSE-APACHE). Если не указано иное, вклад в проект предоставляется на тех же условиях.
