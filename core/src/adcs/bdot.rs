@@ -47,27 +47,17 @@ impl BdotAlgorithm {
 // #[cfg(test)]
 // mod tests {
 //     use super::*;
-
+//
 //     #[test]
-//     fn zero_dipole_when_zero_field() {
-//         let mut bdot_alg = BdotAlgorithm::new();
-//         let result = bdot_alg.dipole_norm(Vector3::zeros(), Duration::from_secs(1));
-//         assert_eq!(result, Vector3::zeros());
-//     }
-
-//     #[test]
-//     fn zero_dipole_when_zero_dt() {
-//         let mut bdot_alg = BdotAlgorithm::new();
-//         let result = bdot_alg.dipole_norm(Vector3::zeros(), Duration::ZERO);
-//         assert_eq!(result, Vector3::zeros());
-//     }
-
-//     #[test]
-//     fn zero_dipole_when_static_field() {
-//         let mut bdot_alg = BdotAlgorithm::new();
-//         for _ in 0..3 {
-//             let result = bdot_alg.dipole_norm(Vector3::new(1.0, 0.0, 0.0), Duration::from_secs(1));
-//             assert_eq!(result, Vector3::zeros());
-//         }
+//     fn fake_field() {
+//         // Тест с вводом данных вручную, проверка функции calc_control
+//         let mut bdot = BdotAlgorithm::new(1.0);
+//         let measure_1 = Vector3::new(0.29, 0.03, 0.18);
+//         let dt = Duration::from_secs(1);
+//         let first = bdot.calc_control(measure_1, dt);
+//         assert_eq!(first, Vector3::zeros());
+//         let measure_2 = Vector3::new(0.35, 0.01, 0.09);
+//         let second = bdot.calc_control(measure_2, dt);
+//         assert!((second - Vector3::new(-0.06, 0.02, 0.09)).norm() < 1e-6);
 //     }
 // }
