@@ -905,7 +905,7 @@ bytes 16..   opaque client payload
 
 Client payload не декодируется satellite payload subsystem. Он сохраняется opaque вместе с source и receive time.
 
-`PayloadSystem` ещё не запущен в firmware. Сервисное радио передаёт маяк АСП отдельной задачей; приём данных и подключение хранилища пока не реализованы на борту.
+В firmware `PayloadSystem` отправляет маяки и принимает пакеты АСП на 868 МГц. Принятые записи сохраняются в FIFO на W25Q64. Выгрузка на НС ещё не подключена.
 
 ## 11. Firmware realization
 
@@ -920,12 +920,12 @@ Client payload не декодируется satellite payload subsystem. Он �
 - SPI flash;
 - I2C1/I2C2/I2C3 sensor buses.
 
-Platform radio (433 МГц) используется CDH для команд НС и ответов RDP, без периодических маяков. Service radio (868 МГц) передаёт маяк АСП. Flash пока не подключена к очереди данных.
+Platform radio (433 МГц) используется CDH для команд НС и ответов RDP, без периодических маяков. Service radio (868 МГц) используется `PayloadSystem`. Очередь АСП хранится на W25Q64.
 
 ### 11.2. Tasks
 
-- `tasks::cdh::run` запускает CSP Runner, CDH без периодических маяков и часы RDP через `select3`.
-- `tasks::service_beacon::run` отправляет маяк АСП через отдельный CSP Runner без RDP.
+- `tasks::cdh::run` запускает CSP Runner, CDH без периодических маяков, часы RDP и логирование событий ПН через `select4`.
+- `tasks::payload::run` запускает `PayloadSystem` и отдельный CSP Runner без RDP.
 - `tasks::adcs::run` создаёт `AdcsSystem` из magnetometer, disabled coils и worker handle.
 - `tasks::eps::run` создаёт stub `EpsSystem`.
 
@@ -937,15 +937,15 @@ Platform radio (433 МГц) используется CDH для команд Н�
 
 - MTU `255`;
 - TX queue depth `4`;
-- bound socket count `1`;
+- bound socket count: `1` для платформенного радио, `2` для сервисного;
 - RX queue depth `4`;
 - satellite address `1`;
-- маяк АСП на порту `10`, только на 868 МГц;
+- маяк АСП на порту `10`, приём АСП на порту `11`, оба на 868 МГц;
 - команды RDP на порту `20`, на 433 МГц;
 - интервал маяка `10 s`;
 - RDP clock update every `10 ms`.
 
-Текущий CDH использует две отдельные `RamStorage<300, 16>`. Flash driver и partitioned `SatelliteStorage` ещё не включены в firmware wiring.
+`PayloadSystem` владеет `SequentialQueue` на W25Q64 с максимальным размером записи 272 байта. Диапазон `0x007E_0000..0x007F_0000` занимает 64 КиБ; конец не включён. Перед использованием раздел должен быть пустым или содержать записи того же формата. При открытии нет форматирования или миграции. При заполнении старые записи не перезаписываются. Очереди RAM внутри CDH не менялись и не используются для входящего потока АСП.
 
 ## 12. Host simulation и test doubles
 
@@ -1220,12 +1220,12 @@ ADCS/EPS coverage пока слабее. Новые control algorithms и comman
 
 - CDH не исполняет ground commands.
 - CDH не сохраняет subsystem telemetry/events.
-- CDH не читает service events.
+
 - CDH storage fields не используются.
-- Payload не подключён к firmware service radio.
+- Данные АСП пишутся во Flash, но выгрузка на НС пока отсутствует.
 - EPS — stub.
 - ADCS coil outputs disabled в firmware.
-- Flash не используется composition root.
+
 - CSP RDP ограничен одним connection и MTU-sized messages.
 - No application chunking/resume protocol для длинных transfers.
 - SIL satellite, examples, ground-station и client-device требуют синхронизации с current APIs.

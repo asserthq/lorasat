@@ -10,6 +10,7 @@ pub mod network {
 
     pub const SATELLITE_ADDRESS: Address = Address::new_unicast(1).unwrap();
     pub const BEACON_PORT: u8 = 10;
+    pub const CLIENT_DATA_PORT: u8 = 11;
     pub const COMMAND_PORT: u8 = 20;
 }
 
@@ -32,6 +33,8 @@ pub mod radio {
 
 pub mod flash {
     pub const SPI_FREQUENCY_KHZ: u32 = 200;
+    pub const CLIENT_QUEUE_START: u32 = 0x007E_0000;
+    pub const CLIENT_QUEUE_END: u32 = 0x007F_0000;
 }
 
 pub mod cdh {

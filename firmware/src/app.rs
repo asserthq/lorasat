@@ -58,13 +58,15 @@ pub async fn run(spawner: Spawner) -> ! {
 
     // Retain resources whose tasks are not wired yet. Dropping their HAL
     // drivers would deinitialize the corresponding peripherals.
-    let _reserved = (service_handle, flash_device, i2c_shared, imu, sun_sensors);
+    let _reserved = (i2c_shared, imu, sun_sensors);
 
     spawner.spawn(
         tasks::cdh::run(platform_radio, controller_handles).expect("CDH task pool is available"),
     );
-    spawner
-        .spawn(tasks::service_beacon::run(service_radio).expect("Service task pool is available"));
+    spawner.spawn(
+        tasks::payload::run(service_radio, service_handle, flash_device)
+            .expect("Payload task pool is available"),
+    );
     spawner.spawn(
         tasks::adcs::run(magnetometer, coils, adcs_handle).expect("ADCS task pool is available"),
     );

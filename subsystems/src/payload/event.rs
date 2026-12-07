@@ -2,7 +2,7 @@ use sat_core::{net::Endpoint, storage::QueueErrorKind};
 
 use super::{PayloadCommand, PayloadState};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, defmt::Format)]
 pub enum ClientRecordRejection {
     PayloadTooLong,
     Storage(QueueErrorKind),
