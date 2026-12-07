@@ -9,6 +9,10 @@ mod resources;
 mod tasks;
 
 pub use app::run;
+#[cfg(feature = "inspect-w25q64")]
+pub use config::flash::{CLIENT_QUEUE_END, CLIENT_QUEUE_START};
+#[cfg(any(feature = "erase-w25q64", feature = "inspect-w25q64"))]
+pub use devices::flash::init_for_maintenance;
 
 use defmt_rtt as _; // global logger
 

@@ -1,4 +1,7 @@
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    channel::{Channel, DynamicReceiver, DynamicSender},
+};
 use sat_core::{
     adcs::{AdcsCommand, AdcsEvent},
     eps::{EpsCommand, EpsEvent},
@@ -34,7 +37,12 @@ static SERVICE_EVENTS: ServiceEventChannel = ServiceEventChannel::new();
 pub struct WorkersHandles<'a> {
     pub adcs: WorkerHandle<'a, AdcsCommand, AdcsEvent>,
     pub eps: WorkerHandle<'a, EpsCommand, EpsEvent>,
-    pub service: WorkerHandle<'a, PayloadCommand, PayloadEvent>,
+    pub(crate) service: PayloadWorkerHandle<'a>,
+}
+
+pub(crate) struct PayloadWorkerHandle<'a> {
+    pub cmd_rx: DynamicReceiver<'a, PayloadCommand>,
+    pub event_tx: DynamicSender<'a, PayloadEvent>,
 }
 
 pub fn split() -> (ControllerHandles<'static>, WorkersHandles<'static>) {
@@ -62,7 +70,7 @@ pub fn split() -> (ControllerHandles<'static>, WorkersHandles<'static>) {
             cmd_rx: EPS_COMMANDS.receiver().into(),
             event_tx: EPS_EVENTS.sender().into(),
         },
-        service: WorkerHandle {
+        service: PayloadWorkerHandle {
             cmd_rx: SERVICE_COMMANDS.receiver().into(),
             event_tx: SERVICE_EVENTS.sender().into(),
         },

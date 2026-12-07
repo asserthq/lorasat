@@ -33,7 +33,7 @@ pub async fn run(spawner: Spawner) -> ! {
 
     let adcs_devices = adcs::init(&i2c_shared, coils)
         .await
-        .expect("MMC5983MA initialization failed");
+        .expect("ADCS initialization failed");
 
     info!("CDH, ADCS and EPS initialization complete");
 
@@ -58,17 +58,14 @@ pub async fn run(spawner: Spawner) -> ! {
 
     // Retain resources whose tasks are not wired yet. Dropping their HAL
     // drivers would deinitialize the corresponding peripherals.
-    let _reserved = (
-        service_radio,
-        service_handle,
-        flash_device,
-        i2c_shared,
-        imu,
-        sun_sensors,
-    );
+    let _reserved = (i2c_shared, imu, sun_sensors);
 
     spawner.spawn(
         tasks::cdh::run(platform_radio, controller_handles).expect("CDH task pool is available"),
+    );
+    spawner.spawn(
+        tasks::payload::run(service_radio, service_handle, flash_device)
+            .expect("Payload task pool is available"),
     );
     spawner.spawn(
         tasks::adcs::run(magnetometer, coils, adcs_handle).expect("ADCS task pool is available"),

@@ -1,4 +1,6 @@
-use defmt_or_log::info;
+use core::future::pending;
+
+use defmt_or_log::{debug, info};
 use embassy_futures::select::{Either4, select4};
 use embassy_time::{Instant, Ticker};
 use sat_core::{
@@ -62,11 +64,19 @@ where
     }
 
     pub async fn run(&mut self) {
-        let mut beacon_ticker = Ticker::every(self.config.beacon_interval);
+        self.run_loop(Some(Ticker::every(self.config.beacon_interval)))
+            .await;
+    }
 
+    /// Handles ground sessions and subsystem events without periodic beacons.
+    pub async fn run_without_beacons(&mut self) {
+        self.run_loop(None).await;
+    }
+
+    async fn run_loop(&mut self, mut beacon_ticker: Option<Ticker>) {
         loop {
             let branch = select4(
-                beacon_ticker.next(),
+                wait_for_beacon(&mut beacon_ticker),
                 self.ground_listener.accept(),
                 self.subsystems.adcs.event_rx.receive(),
                 self.subsystems.eps.event_rx.receive(),
@@ -80,8 +90,8 @@ where
                         .await;
                 }
                 Either4::Second(Err(_)) => {}
-                Either4::Third(_) => info!("[SAT::CDH] received ADCS event"),
-                Either4::Fourth(_) => info!("[SAT::CDH] received EPS event"),
+                Either4::Third(_) => debug!("[SAT::CDH] received ADCS event"),
+                Either4::Fourth(_) => debug!("[SAT::CDH] received EPS event"),
             }
         }
     }
@@ -104,7 +114,7 @@ where
     async fn handle_ground_session(
         &mut self,
         mut session: GroundL::Session,
-        beacon_ticker: &mut Ticker,
+        beacon_ticker: &mut Option<Ticker>,
     ) {
         let mut cmd_buf = [0_u8; 255];
         let mut response_buf = [0_u8; 255];
@@ -114,7 +124,7 @@ where
         'session: loop {
             let length = loop {
                 let branch = select4(
-                    beacon_ticker.next(),
+                    wait_for_beacon(beacon_ticker),
                     session.recv(&mut cmd_buf),
                     self.subsystems.adcs.event_rx.receive(),
                     self.subsystems.eps.event_rx.receive(),
@@ -125,8 +135,8 @@ where
                     Either4::First(_) => self.send_beacon().await,
                     Either4::Second(Ok(length)) => break length,
                     Either4::Second(Err(_)) => break 'session,
-                    Either4::Third(_) => info!("[SAT::CDH] received ADCS event"),
-                    Either4::Fourth(_) => info!("[SAT::CDH] received EPS event"),
+                    Either4::Third(_) => debug!("[SAT::CDH] received ADCS event"),
+                    Either4::Fourth(_) => debug!("[SAT::CDH] received EPS event"),
                 }
             };
 
@@ -157,5 +167,12 @@ where
 
     const fn beacon_endpoint(&self) -> Endpoint {
         Endpoint::broadcast(self.config.beacon_port)
+    }
+}
+
+async fn wait_for_beacon(ticker: &mut Option<Ticker>) {
+    match ticker {
+        Some(ticker) => ticker.next().await,
+        None => pending().await,
     }
 }

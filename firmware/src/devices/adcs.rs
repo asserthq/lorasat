@@ -8,6 +8,7 @@ use sat_drivers::{
 
 use crate::{
     board::{CoilsParts, Tim3PwmChannel, Tim4PwmChannel},
+    config::adcs::SUN_SENSORS_ENABLED,
     resources::shared_i2c::{SharedBlockingI2cDevice, SharedI2cBuses, SharedI2cDevice},
 };
 
@@ -31,14 +32,14 @@ pub(crate) struct AdcsDevices {
     pub magnetometer: Magnetometer,
     pub imu: Imu,
     pub coils: BoardCoils,
-    pub sun_sensors: SunSensors,
+    pub sun_sensors: Option<SunSensors>,
 }
 
 #[derive(Debug, defmt::Format)]
 pub(crate) enum AdcsInitError {
     Magnetometer,
     Imu,
-    SunSensor,
+    SunSensor(Veml6030Error),
 }
 
 impl From<Mmc5983Error> for AdcsInitError {
@@ -54,8 +55,8 @@ impl From<Bmi088Error> for AdcsInitError {
 }
 
 impl From<Veml6030Error> for AdcsInitError {
-    fn from(_: Veml6030Error) -> Self {
-        Self::SunSensor
+    fn from(error: Veml6030Error) -> Self {
+        Self::SunSensor(error)
     }
 }
 
@@ -70,18 +71,22 @@ pub(crate) async fn init(
     let magnetometer = MagMmc5983::new(i2c.bus1(), &mut delay).await?;
     let imu = ImuBmi088::new(i2c.bus1(), i2c.bus1(), &mut delay).await?;
 
-    // Two sensors share each physical bus. Every sensor receives its own
-    // mutex-backed device handle, while I2C2/I2C3 use blocking transactions
-    // through an async adapter.
-    let mut sun_sensors = SunSensorsVeml6030::new(
-        i2c.bus1(),
-        i2c.bus1(),
-        i2c.bus2(),
-        i2c.bus2(),
-        i2c.bus3(),
-        i2c.bus3(),
-    );
-    sun_sensors.init().await?;
+    let sun_sensors = if SUN_SENSORS_ENABLED {
+        // Two sensors share each bus. I2C2/I2C3 use a blocking-to-async adapter.
+        let mut sensors = SunSensorsVeml6030::new(
+            i2c.bus1(),
+            i2c.bus1(),
+            i2c.bus2(),
+            i2c.bus2(),
+            i2c.bus3(),
+            i2c.bus3(),
+        );
+        sensors.init().await?;
+        Some(sensors)
+    } else {
+        defmt::info!("VEML6030 initialization disabled");
+        None
+    };
 
     let CoilsParts {
         x_in1,

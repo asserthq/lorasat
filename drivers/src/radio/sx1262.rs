@@ -1,4 +1,4 @@
-use defmt_or_log::debug;
+use defmt_or_log::{debug, info, warn};
 use embedded_hal::digital::OutputPin;
 use sat_csp::CspInterface;
 
@@ -22,6 +22,7 @@ where
 {
     lora: LoRa<Sx126x<SPI, GenericSx126xInterfaceVariant<CTRL, WAIT>, Sx1262>, DLY>,
     mod_params: ModulationParams,
+    frequency_hz: u32,
     rx_pkt_params: PacketParams,
     tx_pkt_params: PacketParams,
 }
@@ -84,6 +85,7 @@ where
         Ok(Self {
             lora,
             mod_params,
+            frequency_hz: freq_hz,
             rx_pkt_params,
             tx_pkt_params,
         })
@@ -103,9 +105,28 @@ where
         self.lora
             .prepare_for_tx(&self.mod_params, &mut self.tx_pkt_params, 20, frame)
             .await
-            .map_err(|_| LoraError::PrepareForTx)?;
+            .map_err(|error| {
+                warn!(
+                    "SX1262 TX prepare failed: {} Hz: {:?}",
+                    self.frequency_hz, error
+                );
+                LoraError::PrepareForTx
+            })?;
 
-        self.lora.tx().await.map_err(|_| LoraError::Tx)?;
+        info!(
+            "SX1262 TX start: {} Hz, {} bytes",
+            self.frequency_hz,
+            frame.len()
+        );
+        self.lora.tx().await.map_err(|error| {
+            warn!("SX1262 TX failed: {} Hz: {:?}", self.frequency_hz, error);
+            LoraError::Tx
+        })?;
+        info!(
+            "SX1262 TX done: {} Hz, {} bytes",
+            self.frequency_hz,
+            frame.len()
+        );
         debug!("radio tx bytes: {:?}", frame);
         Ok(())
     }
