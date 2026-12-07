@@ -322,6 +322,7 @@ dependencies = [
  "panic-probe",
  "postcard",
  "sat-core",
+ "sat-csp",
  "sat-drivers",
  "serde",
 ]

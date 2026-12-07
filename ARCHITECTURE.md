@@ -65,7 +65,7 @@
 - flash storage в production composition root;
 - управление катушками на текущей плате;
 - lifecycle и расширенные возможности RDP;
-- `client-device`, `ground-station`, часть `examples/std` и satellite side `host-sil`;
+- `ground-station`, часть `examples/std` и satellite side `host-sil`;
 - текущий root `README.md`, оставшийся от embedded template.
 
 ## 3. Общая схема слоёв
@@ -1028,11 +1028,9 @@ Satellite side `host-sil/src/bin/sat` задуман как host-аналог fi
 
 ### 12.4. `ground-station` и `client-device`
 
-Обе crates сейчас legacy/incomplete.
-
 `ground-station` ссылается на удалённые `sat_core::comm`, `TransportLayer`, `Socket`, `sat_drivers::proto_impl` и `sandbox_pc` APIs. Актуальная ground-side reference находится в `host-sil/src/bin/gs`.
 
-`client-device` сохраняет старую `LinkLayer` architecture и imports `sat_core::comm`, `sat_core::entity`, `sat_drivers::proto_impl`, `Radio1262`. Он ещё не перенесён на текущие `CspInterface`/CSP datagram APIs.
+`client-device` (STM32F072CB) использует `RadioSx1262` через `CspInterface` на 868 МГц. АСП последовательно принимает CSP v2 датаграмму с `sat_core::protocol::Beacon` на порту 10, ждёт случайный слот и отправляет `postcard`-телеметрию прямо в CSP payload на порт 11 адреса из маяка. При отсутствии полного слота прежняя логика отправляет без задержки. `Telemetry.node_addr` сохраняет 32-битный идентификатор платы; отдельный 14-битный адрес CSP вычисляется из него и может совпасть у разных плат. Максимум кадра — 255 байт, payload — 249 байт. `Radio TX done` означает завершение локальной передачи, а не сохранение на спутнике.
 
 ## 13. Runtime flows
 
@@ -1228,7 +1226,7 @@ ADCS/EPS coverage пока слабее. Новые control algorithms и comman
 
 - CSP RDP ограничен одним connection и MTU-sized messages.
 - No application chunking/resume protocol для длинных transfers.
-- SIL satellite, examples, ground-station и client-device требуют синхронизации с current APIs.
+- SIL satellite, examples и ground-station требуют синхронизации с current APIs.
 - Root README не описывает проект.
 
 ### 17.2. Не делать без отдельного решения
