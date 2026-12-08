@@ -13,7 +13,9 @@ use embassy_time::Instant;
 use nalgebra::Vector3;
 
 // Импортируем интерфейсы и типы из ядра программы (core).
-use sat_core::adcs::{AdcsCommand, AdcsEvent, AdcsMode, BdotAlgorithm, Coils, Imu, Mag};
+use sat_core::adcs::{
+    AdcsCommand, AdcsEvent, AdcsMode, BdotAlgorithm, Coils, Imu, Mag, SunSensors,
+};
 
 // Импортируем общий интерфейс задержки.
 use sat_core::time::Delay;
@@ -35,10 +37,11 @@ pub struct AdcsState {
 // A — конкретный драйвер катушек, реализующий интерфейс Coils.
 // D — реализация задержки, соответствующая интерфейсу Delay.
 // Благодаря обобщениям ядро управления не зависит от конкретных моделей устройств.
-pub struct AdcsSystem<'a, M: Mag, A: Coils, I: Imu, D: Delay> {
+pub struct AdcsSystem<'a, M: Mag, A: Coils, I: Imu, S: SunSensors, D: Delay> {
     mag: M, // Объект для чтения магнитного поля.
     imu: I,
     coils: A,            // Объект для управления катушками.
+    sun_sensors: S,      // Датчик освещености
     delay: D,            // Объект для организации временных задержек.
     state: AdcsState,    // Текущее состояние СОС.
     bdot: BdotAlgorithm, // Экземпляр алгоритма B-dot.
@@ -48,13 +51,14 @@ pub struct AdcsSystem<'a, M: Mag, A: Coils, I: Imu, D: Delay> {
 }
 
 // Реализуем методы для работы подсистемы СОС.
-impl<'a, M: Mag, A: Coils, I: Imu, D: Delay> AdcsSystem<'a, M, A, I, D> {
+impl<'a, M: Mag, A: Coils, I: Imu, S: SunSensors, D: Delay> AdcsSystem<'a, M, A, I, S, D> {
     // Создаёт экземпляр СОС и принимает необходимые аппаратные компоненты.
-    pub fn new(mag: M, imu: I, coils: A, delay: D, handle: AdcsHandle<'a>) -> Self {
+    pub fn new(mag: M, imu: I, coils: A, sun_sensors: S, delay: D, handle: AdcsHandle<'a>) -> Self {
         Self {
             mag, // Сохраняем переданный магнитометр.
             imu,
-            coils,                         // Сохраняем драйвер катушек.
+            coils, // Сохраняем драйвер катушек.
+            sun_sensors,
             delay,                         // Сохраняем механизм задержки.
             state: AdcsState::default(),   // Инициализируем состояние значениями по умолчанию.
             bdot: BdotAlgorithm::new(1.0), // Создаём алгоритм B-dot. 1.0 - нужно рассчитать коэффициент
@@ -81,16 +85,25 @@ impl<'a, M: Mag, A: Coils, I: Imu, D: Delay> AdcsSystem<'a, M, A, I, D> {
 
     pub async fn run_loop(&mut self) -> Result<(), AdcsError> {
         loop {
-            self.handle_commands().await;
+            // self.handle_commands().await;
 
-            let idle = self.state.mode == AdcsMode::Idle;
-            if idle {
-                self.coils
-                    .disable()
-                    .map_err(|_| AdcsError::CoilsStopError)?;
+            // let idle = self.state.mode == AdcsMode::Idle;
+            // if idle {
+            //     self.coils
+            //         .disable()
+            //         .map_err(|_| AdcsError::CoilsStopError)?;
+            // }
+            self.coils
+                .disable()
+                .map_err(|_| AdcsError::CoilsStopError)?;
+
+            match self.read_mag().await {
+                Ok(()) => {
+                    let b = self.state.outer_b;
+                    info!("Mag: x={} y={} z={}", b.x, b.y, b.z);
+                }
+                Err(_) => info!("Magnetometer read failed"),
             }
-
-            self.read_mag().await?; // Магнитометр
 
             match self.imu.read_sample().await {
                 Ok(sample) => {
@@ -100,8 +113,23 @@ impl<'a, M: Mag, A: Coils, I: Imu, D: Delay> AdcsSystem<'a, M, A, I, D> {
                 Err(_) => info!("IMU read failed"),
             }
 
-            self.apply_control().await?;
-            self.delay.delay(Duration::from_millis(200)).await;
+            match self.sun_sensors.read().await {
+                Ok(illum) => {
+                    info!(
+                        "Lux: +X={} -X={} +Y={} -Y={} +Z={} -Z={}",
+                        illum.x_pos,
+                        illum.x_neg,
+                        illum.y_pos,
+                        illum.y_neg,
+                        illum.z_pos,
+                        illum.z_neg,
+                    );
+                }
+                Err(_) => info!("Sun sensors read failed"),
+            }
+
+            // self.apply_control().await?;
+            self.delay.delay(Duration::from_millis(1000)).await;
         }
     }
 

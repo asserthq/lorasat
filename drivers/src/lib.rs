@@ -3,7 +3,7 @@
 #[cfg(test)]
 extern crate std;
 
-pub mod flash;
+// pub mod flash;
 pub mod imu;
 pub mod radio;
 pub mod storage;

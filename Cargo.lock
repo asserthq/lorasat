@@ -1145,6 +1145,7 @@ dependencies = [
  "defmt 1.1.1",
  "defmt-rtt",
  "defmt-test",
+ "drv8833-driver",
  "embassy-embedded-hal",
  "embassy-executor",
  "embassy-futures",

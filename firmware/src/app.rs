@@ -5,7 +5,7 @@ use embassy_executor::Spawner;
 
 use crate::{
     board::{self, BoardParts},
-    devices::{adcs, flash, radios},
+    devices::{adcs, radios},
     resources::{
         channels::{self, WorkersHandles},
         shared_i2c::SharedI2cBuses,
@@ -27,9 +27,9 @@ pub async fn run(spawner: Spawner) -> ! {
         .await
         .expect("SX1262 initialization failed");
 
-    let flash_device = flash::init(flash)
-        .await
-        .expect("W25Q64 initialization failed");
+    // let flash_device = flash::init(flash)
+    //     .await
+    //     .expect("W25Q64 initialization failed");
 
     let adcs_devices = adcs::init(&i2c_shared, coils)
         .await
@@ -58,19 +58,13 @@ pub async fn run(spawner: Spawner) -> ! {
 
     // Retain resources whose tasks are not wired yet. Dropping their HAL
     // drivers would deinitialize the corresponding peripherals.
-    let _reserved = (
-        service_radio,
-        service_handle,
-        flash_device,
-        i2c_shared,
-        sun_sensors,
-    );
+    let _reserved = (service_radio, service_handle, flash, i2c_shared);
 
     spawner.spawn(
         tasks::cdh::run(platform_radio, controller_handles).expect("CDH task pool is available"),
     );
     spawner.spawn(
-        tasks::adcs::run(magnetometer, imu, coils, adcs_handle)
+        tasks::adcs::run(magnetometer, imu, coils, sun_sensors, adcs_handle)
             .expect("ADCS task pool is available"),
     );
     spawner.spawn(tasks::eps::run(eps_handle).expect("EPS task pool is available"));

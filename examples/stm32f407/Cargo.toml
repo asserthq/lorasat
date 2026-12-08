@@ -48,4 +48,5 @@ mmc5983_rs = { version = "0.0.1", features = ["async"] }
 embassy-sync = "0.8.0"
 veml6030 = {version = "1.0.0", features = ["async"] }
 bmi088-driver = { git = "https://github.com/holsatus/bmi088-driver.git", rev="13e1009" }
+drv8833-driver = { git = "https://github.com/Anryurev/drv8833-nostd.git", branch = "main" }
 embassy-embedded-hal = "0.6.0"
