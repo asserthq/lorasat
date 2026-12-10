@@ -1,12 +1,13 @@
 #![no_std]
 #![no_main]
 
+use core::future::pending;
 use defmt::info;
 use embassy_executor::Spawner;
 use embassy_stm32::{
     Config, bind_interrupts, dma,
     exti::{self, ExtiInput},
-    gpio::{Level, Output, Pull, Speed},
+    gpio::{Input, Level, Output, Pull, Speed},
     interrupt, peripherals,
     rcc::Sysclk,
     spi::{self, Spi},
@@ -23,8 +24,8 @@ use lora_phy::{
 use stm32f407_lib as _;
 
 const FREQUENCY_HZ: u32 = 868_000_000;
-const TX_POWER_DBM: i32 = 33;
-const BASELINE: Duration = Duration::from_secs(2);
+const TX_POWER_DBM: i32 = 22;
+
 const CW_WINDOW: Duration = Duration::from_secs(9);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -41,6 +42,10 @@ async fn main(_spawner: Spawner) {
     config.rcc.hsi = true;
     config.rcc.sys = Sysclk::HSI;
     let p = embassy_stm32::init(config);
+
+    let mut txen = Output::new(p.PD6, Level::Low, Speed::Low);
+    let _rxen = Output::new(p.PD7, Level::Low, Speed::Low);
+    let dio2 = Input::new(p.PD8, Pull::None);
 
     let nss = Output::new(p.PB12, Level::High, Speed::Low);
     let reset = Output::new(p.PD3, Level::High, Speed::Low);
@@ -89,26 +94,56 @@ async fn main(_spawner: Spawner) {
     .expect("SX1262 setup failed");
 
     info!(
-        "{} Hz: 2 s standby, then 9 s CW TX at {} dBm; use a 50-ohm load",
+        "{} Hz: starting 9 s CW TX (requested SX1262 power: {} dBm); use a 50-ohm load",
         FREQUENCY_HZ, TX_POWER_DBM
     );
-    Timer::after(BASELINE).await;
 
-    if let Err(error) = measure_cw(&mut radio).await {
-        let reset_ok = radio.reset(&mut Delay).await.is_ok();
-        defmt::panic!("{}; SX1262 reset completed: {}", error, reset_ok);
-    }
-    info!("CW TX done; SX1262 in standby");
+    let dio2_before = dio2.is_high();
+    let dio2_during = match measure_cw(&mut radio, &mut txen, &dio2).await {
+        Ok(level) => level,
+        Err(error) => {
+            let reset_ok = radio.reset(&mut Delay).await.is_ok();
+            defmt::panic!("{}; SX1262 reset completed: {}", error, reset_ok);
+        }
+    };
+    info!(
+        "CW TX done; SX1262 in sleep mode; DIO2 high: before={}, during={}, after={}",
+        dio2_before,
+        dio2_during,
+        dio2.is_high()
+    );
+    // Keep TXEN and RXEN driven low instead of releasing the GPIOs.
+    pending::<()>().await;
 }
 
-async fn measure_cw(radio: &mut impl RadioKind) -> Result<(), &'static str> {
-    with_timeout(RADIO_TIMEOUT, radio.set_tx_continuous_wave_mode())
+async fn measure_cw(
+    radio: &mut impl RadioKind,
+    txen: &mut Output<'_>,
+    dio2: &Input<'_>,
+) -> Result<bool, &'static str> {
+    // Own TXEN here so it can be deasserted even if the SPI command fails.
+    txen.set_high();
+    let result: Result<bool, &'static str> = async {
+        with_timeout(RADIO_TIMEOUT, radio.set_tx_continuous_wave_mode())
+            .await
+            .map_err(|_| "SX1262 CW start timed out")?
+            .map_err(|_| "SX1262 CW start failed")?;
+        Timer::after(CW_WINDOW).await;
+        let dio2_during = dio2.is_high();
+        // SetSleep requires STDBY_RC; stop TX without a dwell in standby.
+        with_timeout(RADIO_TIMEOUT, radio.set_standby())
+            .await
+            .map_err(|_| "SX1262 CW stop timed out")?
+            .map_err(|_| "SX1262 CW stop failed")?;
+        Ok(dio2_during)
+    }
+    .await;
+    txen.set_low();
+    let dio2_during = result?;
+
+    with_timeout(RADIO_TIMEOUT, radio.set_sleep(false, &mut Delay))
         .await
-        .map_err(|_| "SX1262 CW start timed out")?
-        .map_err(|_| "SX1262 CW start failed")?;
-    Timer::after(CW_WINDOW).await;
-    with_timeout(RADIO_TIMEOUT, radio.set_standby())
-        .await
-        .map_err(|_| "SX1262 standby timed out")?
-        .map_err(|_| "SX1262 standby failed")
+        .map_err(|_| "SX1262 sleep timed out")?
+        .map_err(|_| "SX1262 sleep failed")?;
+    Ok(dio2_during)
 }
