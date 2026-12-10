@@ -12,10 +12,9 @@ use embassy_stm32::{
     spi::{self, Spi},
     time::khz,
 };
-use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
+use embassy_time::{Delay, Duration, Timer, with_timeout};
 use embedded_hal_bus::spi::ExclusiveDevice;
 use lora_phy::{
-    RxMode,
     iv::GenericSx126xInterfaceVariant,
     mod_params::{Bandwidth, CodingRate, RadioMode, SpreadingFactor},
     mod_traits::RadioKind,
@@ -24,8 +23,9 @@ use lora_phy::{
 use stm32f407_lib as _;
 
 const FREQUENCY_HZ: u32 = 868_000_000;
+const TX_POWER_DBM: i32 = 33;
 const BASELINE: Duration = Duration::from_secs(2);
-const RX_WINDOW: Duration = Duration::from_secs(9);
+const CW_WINDOW: Duration = Duration::from_secs(9);
 const RADIO_TIMEOUT: Duration = Duration::from_secs(2);
 
 bind_interrupts!(struct Irqs {
@@ -61,7 +61,7 @@ async fn main(_spawner: Spawner) {
             chip: Sx1262,
             tcxo_ctrl: Some(TcxoCtrlVoltage::Ctrl1V8),
             use_dcdc: true,
-            rx_boost: true,
+            rx_boost: false,
         },
     );
 
@@ -77,9 +77,10 @@ async fn main(_spawner: Spawner) {
             CodingRate::_4_5,
             FREQUENCY_HZ,
         )?;
-        let packet = radio.create_packet_params(8, false, 255, true, false, &modulation)?;
         radio.set_modulation_params(&modulation).await?;
-        radio.set_packet_params(&packet).await?;
+        radio
+            .set_tx_power_and_ramp_time(TX_POWER_DBM, Some(&modulation), true)
+            .await?;
         radio.set_channel(FREQUENCY_HZ).await?;
         radio.set_irq_params(None).await
     })
@@ -87,20 +88,27 @@ async fn main(_spawner: Spawner) {
     .expect("SX1262 setup timed out")
     .expect("SX1262 setup failed");
 
-    info!("868 MHz: standby baseline for 2 s");
+    info!(
+        "{} Hz: 2 s standby, then 9 s CW TX at {} dBm; use a 50-ohm load",
+        FREQUENCY_HZ, TX_POWER_DBM
+    );
     Timer::after(BASELINE).await;
 
-    with_timeout(RADIO_TIMEOUT, radio.do_rx(RxMode::Continuous))
-        .await
-        .expect("SX1262 SetRx timed out")
-        .expect("SX1262 SetRx failed");
-    let end = Instant::now() + RX_WINDOW;
-    info!("868 MHz: continuous RX start (9 s)");
-    Timer::at(end).await;
+    if let Err(error) = measure_cw(&mut radio).await {
+        let reset_ok = radio.reset(&mut Delay).await.is_ok();
+        defmt::panic!("{}; SX1262 reset completed: {}", error, reset_ok);
+    }
+    info!("CW TX done; SX1262 in standby");
+}
 
+async fn measure_cw(radio: &mut impl RadioKind) -> Result<(), &'static str> {
+    with_timeout(RADIO_TIMEOUT, radio.set_tx_continuous_wave_mode())
+        .await
+        .map_err(|_| "SX1262 CW start timed out")?
+        .map_err(|_| "SX1262 CW start failed")?;
+    Timer::after(CW_WINDOW).await;
     with_timeout(RADIO_TIMEOUT, radio.set_standby())
         .await
-        .expect("SX1262 standby timed out")
-        .expect("SX1262 standby failed");
-    info!("868 MHz: continuous RX done; standby");
+        .map_err(|_| "SX1262 standby timed out")?
+        .map_err(|_| "SX1262 standby failed")
 }
