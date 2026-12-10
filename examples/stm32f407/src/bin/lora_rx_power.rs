@@ -112,7 +112,6 @@ async fn main(_spawner: Spawner) {
         dio2_during,
         dio2.is_high()
     );
-    // Keep TXEN and RXEN driven low instead of releasing the GPIOs.
     pending::<()>().await;
 }
 
@@ -121,7 +120,6 @@ async fn measure_cw(
     txen: &mut Output<'_>,
     dio2: &Input<'_>,
 ) -> Result<bool, &'static str> {
-    // Own TXEN here so it can be deasserted even if the SPI command fails.
     txen.set_high();
     let result: Result<bool, &'static str> = async {
         with_timeout(RADIO_TIMEOUT, radio.set_tx_continuous_wave_mode())
@@ -130,7 +128,6 @@ async fn measure_cw(
             .map_err(|_| "SX1262 CW start failed")?;
         Timer::after(CW_WINDOW).await;
         let dio2_during = dio2.is_high();
-        // SetSleep requires STDBY_RC; stop TX without a dwell in standby.
         with_timeout(RADIO_TIMEOUT, radio.set_standby())
             .await
             .map_err(|_| "SX1262 CW stop timed out")?
